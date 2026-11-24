@@ -3,9 +3,11 @@
  */
 
 export const API_URL =
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_BASE_URL ||
-  "http://localhost:8000";
+  (
+    import.meta.env.VITE_API_URL ||
+    import.meta.env.VITE_API_BASE_URL ||
+    "http://localhost:8000"
+  ).replace(/\/+$/, "");
 
 export function validateEnvironment() {
   if (!API_URL) {
@@ -16,4 +18,3 @@ export function validateEnvironment() {
     isLocal: API_URL.includes("localhost") || API_URL.includes("127.0.0.1"),
   };
 }
-
