@@ -21,8 +21,7 @@ paths:
 
 model:
   provider: "gemini"
-  name: "gemini-2.5-flash"
-  temperature: 0.2
+  name: "gemini-3.8-flash"
   timeout_seconds: 120
 
 # ============================================================

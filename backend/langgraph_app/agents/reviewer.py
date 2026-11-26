@@ -63,7 +63,7 @@ async def run_reviewer(
     Invoke the reviewer and return a parsed result dict.
     """
 
-    llm = build_llm(temperature=0.2)
+    llm = build_llm()
 
     system_prompt = SYSTEM_PROMPT + task_context_section()
 

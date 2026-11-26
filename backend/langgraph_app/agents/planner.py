@@ -101,7 +101,7 @@ async def run_planner(prompt: str, project_context: str) -> str:
     Invoke the planner and return the plan text.
     """
 
-    llm = build_llm(temperature=0.2)
+    llm = build_llm()
 
     system_prompt = SYSTEM_PROMPT + task_context_section()
 

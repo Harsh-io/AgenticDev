@@ -64,7 +64,7 @@ async def run_validator(
     Invoke the validator and return a parsed result dict.
     """
 
-    llm = build_llm(temperature=0.0)
+    llm = build_llm()
 
     files_summary = json.dumps(
         [

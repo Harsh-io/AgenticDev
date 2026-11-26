@@ -12,7 +12,7 @@ project for preview.
 - Multi-agent workflow powered by LangGraph
 - Planner, Coder, Validator, and Reviewer agents
 - Human approval gate before code generation
-- Configurable Gemini model inference (Gemini 2.5 Flash by default)
+- Configurable Gemini model inference (Gemini 3.8 Flash by default)
 - FastAPI REST endpoints and Server-Sent Events (SSE) streaming
 - Session event history for each agent run
 - React + Vite JavaScript frontend
@@ -130,8 +130,8 @@ keys or other secrets.
 
 The default model configuration includes:
 
-- Gemini as the sole inference provider (default: gemini-2.5-flash)
-- Configurable temperature and request timeout
+- Gemini as the sole inference provider (default: gemini-3.8-flash)
+- Configurable model and request timeout
 - A required plan-approval gate
 
 Set `GEMINI_API_KEY` in your `.env` file. You can optionally override the

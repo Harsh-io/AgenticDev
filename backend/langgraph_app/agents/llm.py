@@ -19,19 +19,17 @@ from config import (
 logger = logging.getLogger("agenticdev.llm")
 
 
-def build_llm(temperature: float = 0.3) -> ChatGoogleGenerativeAI:
+def build_llm() -> ChatGoogleGenerativeAI:
     """
     Returns a Gemini chat model instance for agent inference.
     """
     logger.info(
-        "LLM configured: provider=gemini, model=%s, temperature=%.2f",
+        "LLM configured: provider=gemini, model=%s",
         GEMINI_MODEL,
-        temperature,
     )
 
     return ChatGoogleGenerativeAI(
         model=GEMINI_MODEL,
         api_key=GEMINI_API_KEY,
-        temperature=temperature,
         timeout=120,
     )

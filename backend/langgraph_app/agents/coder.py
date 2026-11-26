@@ -58,7 +58,7 @@ async def run_coder(plan: str, project_context: str, prompt: str) -> str:
     Invoke the coder and return the raw JSON string response.
     """
 
-    llm = build_llm(temperature=0.1)
+    llm = build_llm()
 
     system_prompt = SYSTEM_PROMPT + task_context_section()
 
