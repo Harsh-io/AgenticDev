@@ -22,7 +22,9 @@ paths:
 model:
   provider: "gemini"
   name: "gemini-3.8-flash"
-  timeout_seconds: 120
+  fallback_name: "gemini-2.5-flash"
+  timeout_seconds: 60
+  max_retries: 3
 
 # ============================================================
 # Agent Workflow (LangGraph)

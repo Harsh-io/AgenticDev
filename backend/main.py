@@ -29,6 +29,7 @@ from langgraph_app.workflow.runner import (
     run_adk_workflow,
     get_session_memory,
 )
+from langgraph_app.agents.llm import format_gemini_error
 
 from adk_app.workflow.approval import (
     get_approval,
@@ -299,12 +300,13 @@ async def run_agent_stream(
                 "LANGGRAPH RUN FAILED | run_id=%s",
                 run_id,
             )
+            friendly_err = format_gemini_error(exc)
 
             yield (
                 "event: error\n"
                 f"data: {json.dumps({
                     'run_id': run_id,
-                    'message': str(exc),
+                    'message': friendly_err,
                     'status': 'failed',
                     'type': 'error',
                 })}\n\n"

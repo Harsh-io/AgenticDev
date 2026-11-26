@@ -35,6 +35,7 @@ from langgraph_app.agents.planner import run_planner
 from langgraph_app.agents.coder import run_coder
 from langgraph_app.agents.validator import run_validator
 from langgraph_app.agents.reviewer import run_reviewer
+from langgraph_app.agents.llm import format_gemini_error
 
 from adk_app.workflow.approval import (
     PLAN_APPROVAL,
@@ -180,10 +181,19 @@ async def planner_node(state: WorkflowState) -> dict:
         status="running",
     ))
 
+    async def on_planner_status(status_msg: str):
+        await queue.put(_make_event(
+            agent="Planner",
+            message=status_msg,
+            event_type="status",
+            status="running",
+        ))
+
     try:
         plan = await run_planner(
             prompt=state["prompt"],
             project_context=state["project_context"],
+            on_status=on_planner_status,
         )
 
         logger.info("Planner completed. Plan length=%d chars", len(plan))
@@ -199,15 +209,17 @@ async def planner_node(state: WorkflowState) -> dict:
 
     except Exception as exc:
         logger.exception("Planner failed: %s", exc)
+        friendly_error = format_gemini_error(exc)
 
         await queue.put(_make_event(
             agent="Planner",
-            message=f"Planning failed: {exc}",
+            message=f"Planning failed: {friendly_error}",
             event_type="error",
             status="failed",
+            data={"error": friendly_error, "raw_error": str(exc)},
         ))
 
-        return {"plan": "", "error": str(exc)}
+        return {"plan": "", "error": friendly_error}
 
 
 async def plan_approval_node(state: WorkflowState) -> dict:
@@ -456,13 +468,28 @@ async def end_node(state: WorkflowState) -> dict:
 
 async def rejected_node(state: WorkflowState) -> dict:
     queue: asyncio.Queue = state["event_queue"]
+    error_msg = state.get("error")
+
+    if error_msg:
+        message = f"Workflow halted: {error_msg}"
+        data = {
+            "run_id": state["run_id"],
+            "ready_for_preview": False,
+            "error": error_msg,
+        }
+    else:
+        message = "Workflow rejected — no project was generated."
+        data = {
+            "run_id": state["run_id"],
+            "ready_for_preview": False,
+        }
 
     await queue.put(_make_event(
         agent="System",
-        message="Workflow rejected — no project was generated.",
+        message=message,
         event_type="run_completed",
         status="failed",
-        data={"run_id": state["run_id"], "ready_for_preview": False},
+        data=data,
     ))
 
     await queue.put(None)

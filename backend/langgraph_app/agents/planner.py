@@ -7,9 +7,11 @@ shown to the human user for approval before coding begins.
 
 from __future__ import annotations
 
+from typing import Awaitable, Callable
+
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from langgraph_app.agents.llm import build_llm
+from langgraph_app.agents.llm import invoke_with_retry_and_fallback
 from langgraph_app.workflow.task_context import task_context_section
 
 
@@ -96,13 +98,15 @@ The Coding Agent will receive this approved plan later.
 """
 
 
-async def run_planner(prompt: str, project_context: str) -> str:
+async def run_planner(
+    prompt: str,
+    project_context: str,
+    on_status: Callable[[str], Awaitable[None]] | None = None,
+) -> str:
     """
     Invoke the planner and return the plan text.
+    Uses exponential backoff and model fallback for resilience against 503/504 errors.
     """
-
-    llm = build_llm()
-
     system_prompt = SYSTEM_PROMPT + task_context_section()
 
     user_content = f"USER REQUEST:\n{prompt}"
@@ -115,6 +119,9 @@ async def run_planner(prompt: str, project_context: str) -> str:
         HumanMessage(content=user_content),
     ]
 
-    response = await llm.ainvoke(messages)
+    response = await invoke_with_retry_and_fallback(
+        messages,
+        on_status=on_status,
+    )
 
     return str(response.content)

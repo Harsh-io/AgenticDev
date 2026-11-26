@@ -18,6 +18,7 @@ from typing import Any, AsyncGenerator
 from models import ProjectSnapshot
 
 from langgraph_app.workflow.graph import get_compiled_graph, WorkflowState
+from langgraph_app.agents.llm import format_gemini_error
 
 
 logger = logging.getLogger("agenticdev.langgraph.runner")
@@ -147,16 +148,33 @@ async def run_langgraph_workflow(
                 "Graph raised an unhandled exception | run_id=%s",
                 session_id,
             )
+            friendly_err = format_gemini_error(exc)
             await event_queue.put(
                 {
                     "id": f"evt_err_{int(time.time()*1_000_000)}",
                     "agent": "System",
-                    "message": str(exc),
+                    "message": f"Workflow failed: {friendly_err}",
                     "status": "failed",
                     "type": "error",
                     "path": None,
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                    "data": {},
+                    "data": {"error": friendly_err, "raw_error": str(exc)},
+                }
+            )
+            await event_queue.put(
+                {
+                    "id": f"evt_end_{int(time.time()*1_000_000)}",
+                    "agent": "System",
+                    "message": f"Workflow stopped: {friendly_err}",
+                    "status": "failed",
+                    "type": "run_completed",
+                    "path": None,
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "data": {
+                        "run_id": session_id,
+                        "ready_for_preview": False,
+                        "error": friendly_err,
+                    },
                 }
             )
             await event_queue.put(None)  # sentinel

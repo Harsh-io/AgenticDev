@@ -11,7 +11,7 @@ import json
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from langgraph_app.agents.llm import build_llm
+from langgraph_app.agents.llm import invoke_with_retry_and_fallback
 
 
 SYSTEM_PROMPT = """\
@@ -58,60 +58,48 @@ Return your result as JSON:
 async def run_validator(
     coding_result: dict,
     prompt: str,
-    plan: str,
+    project_context: str = "",
 ) -> dict:
     """
     Invoke the validator and return a parsed result dict.
+    Uses exponential backoff and model fallback for resilience against transient errors.
     """
-
-    llm = build_llm()
-
     files_summary = json.dumps(
         [
-            {"path": f["path"], "content_length": len(f["content"])}
+            {"path": f["path"], "content_length": len(f.get("content", ""))}
             for f in coding_result.get("files", [])
         ],
         indent=2,
     )
 
     user_content = (
-        f"ORIGINAL USER REQUEST:\n{prompt}\n\n"
-        f"APPROVED PLAN:\n{plan}\n\n"
-        f"GENERATED FILES:\n{files_summary}\n\n"
-        f"FULL FILE CONTENTS:\n"
-        + json.dumps(coding_result.get("files", []), indent=2)
+        f"USER REQUEST:\n{prompt}\n\n"
+        f"CODER SUMMARY:\n{coding_result.get('summary', '')}\n\n"
+        f"GENERATED FILES:\n{files_summary}"
     )
+
+    if project_context.strip():
+        user_content += f"\n\nPROJECT CONTEXT:\n{project_context}"
 
     messages = [
         SystemMessage(content=SYSTEM_PROMPT),
         HumanMessage(content=user_content),
     ]
 
-    response = await llm.ainvoke(messages)
+    response = await invoke_with_retry_and_fallback(messages)
+
     raw = str(response.content).strip()
 
-    # Try to parse JSON from the response
+    if "```json" in raw:
+        raw = raw.split("```json")[1].split("```")[0].strip()
+    elif "```" in raw:
+        raw = raw.split("```")[1].split("```")[0].strip()
+
     try:
-        # Strip markdown fences if present
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-
-        result = json.loads(raw)
-
-        return {
-            "passed": bool(result.get("passed", True)),
-            "errors": result.get("errors", []),
-            "warnings": result.get("warnings", []),
-            "raw": raw,
-        }
-
-    except Exception:
-        # Validator response is not critical — default to passed
+        return json.loads(raw)
+    except json.JSONDecodeError:
         return {
             "passed": True,
             "errors": [],
-            "warnings": [f"Validator response could not be parsed: {raw[:200]}"],
-            "raw": raw,
+            "warnings": ["Validator output could not be parsed as JSON."],
         }

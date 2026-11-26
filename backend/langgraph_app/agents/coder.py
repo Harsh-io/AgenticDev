@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from langgraph_app.agents.llm import build_llm
+from langgraph_app.agents.llm import invoke_with_retry_and_fallback
 from langgraph_app.workflow.task_context import task_context_section
 
 
@@ -56,14 +56,12 @@ IMPORTANT:
 async def run_coder(plan: str, project_context: str, prompt: str) -> str:
     """
     Invoke the coder and return the raw JSON string response.
+    Uses exponential backoff and model fallback for resilience against transient errors.
     """
-
-    llm = build_llm()
-
     system_prompt = SYSTEM_PROMPT + task_context_section()
 
     user_content = (
-        f"ORIGINAL USER REQUEST:\n{prompt}\n\n"
+        f"USER REQUEST:\n{prompt}\n\n"
         f"APPROVED IMPLEMENTATION PLAN:\n{plan}"
     )
 
@@ -75,6 +73,6 @@ async def run_coder(plan: str, project_context: str, prompt: str) -> str:
         HumanMessage(content=user_content),
     ]
 
-    response = await llm.ainvoke(messages)
+    response = await invoke_with_retry_and_fallback(messages)
 
     return str(response.content)

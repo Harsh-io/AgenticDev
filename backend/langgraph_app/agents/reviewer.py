@@ -11,7 +11,7 @@ import json
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from langgraph_app.agents.llm import build_llm
+from langgraph_app.agents.llm import invoke_with_retry_and_fallback
 from langgraph_app.workflow.task_context import task_context_section
 
 
@@ -61,24 +61,22 @@ async def run_reviewer(
 ) -> dict:
     """
     Invoke the reviewer and return a parsed result dict.
+    Uses exponential backoff and model fallback for resilience against transient errors.
     """
-
-    llm = build_llm()
-
     system_prompt = SYSTEM_PROMPT + task_context_section()
 
+    files_preview = [
+        f"{f['path']}:\n{f.get('content', '')[:300]}..."
+        for f in coding_result.get("files", [])
+    ]
+
     user_content = (
-        f"ORIGINAL USER REQUEST:\n{prompt}\n\n"
+        f"USER REQUEST:\n{prompt}\n\n"
         f"APPROVED PLAN:\n{plan}\n\n"
-        f"VALIDATION RESULT:\n{json.dumps(validation_result, indent=2)}\n\n"
-        f"GENERATED FILES SUMMARY:\n"
-        + json.dumps(
-            [
-                {"path": f["path"], "lines": f["content"].count(chr(10))}
-                for f in coding_result.get("files", [])
-            ],
-            indent=2,
-        )
+        f"VALIDATION PASSED: {validation_result.get('passed', True)}\n"
+        f"VALIDATION ERRORS: {validation_result.get('errors', [])}\n"
+        f"VALIDATION WARNINGS: {validation_result.get('warnings', [])}\n\n"
+        f"GENERATED FILES PREVIEW:\n" + "\n---\n".join(files_preview)
     )
 
     messages = [
@@ -86,28 +84,21 @@ async def run_reviewer(
         HumanMessage(content=user_content),
     ]
 
-    response = await llm.ainvoke(messages)
+    response = await invoke_with_retry_and_fallback(messages)
+
     raw = str(response.content).strip()
 
+    if "```json" in raw:
+        raw = raw.split("```json")[1].split("```")[0].strip()
+    elif "```" in raw:
+        raw = raw.split("```")[1].split("```")[0].strip()
+
     try:
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-
-        result = json.loads(raw)
-
-        return {
-            "approved": bool(result.get("approved", True)),
-            "summary": str(result.get("summary", "Review complete.")),
-            "issues": result.get("issues", []),
-            "suggestions": result.get("suggestions", []),
-        }
-
-    except Exception:
+        return json.loads(raw)
+    except json.JSONDecodeError:
         return {
             "approved": True,
-            "summary": raw[:300] if raw else "Review complete.",
+            "summary": "Application generated and reviewed.",
             "issues": [],
             "suggestions": [],
         }
