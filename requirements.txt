@@ -22,5 +22,4 @@ websockets==17.2
 langgraph
 langchain>=1.4.0
 langchain-core>=0.3.0
-langchain-groq>=1.1.0
-groq>=0.37.1
+langchain-google-genai>=4.0.0

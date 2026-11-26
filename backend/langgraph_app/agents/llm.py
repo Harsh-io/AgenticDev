@@ -1,37 +1,37 @@
 """
 langgraph_app/agents/llm.py
 
-Builds the shared LLM using Groq as the sole inference provider.
+Builds the shared LLM using Gemini as the sole inference provider.
 """
 
 from __future__ import annotations
 
 import logging
 
-from langchain_groq import ChatGroq
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 from config import (
-    GROQ_API_KEY,
-    GROQ_MODEL,
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
 )
 
 
 logger = logging.getLogger("agenticdev.llm")
 
 
-def build_llm(temperature: float = 0.3) -> ChatGroq:
+def build_llm(temperature: float = 0.3) -> ChatGoogleGenerativeAI:
     """
-    Returns a ChatGroq instance for agent inference.
+    Returns a Gemini chat model instance for agent inference.
     """
     logger.info(
-        "LLM configured: provider=groq, model=%s, temperature=%.2f",
-        GROQ_MODEL,
+        "LLM configured: provider=gemini, model=%s, temperature=%.2f",
+        GEMINI_MODEL,
         temperature,
     )
 
-    return ChatGroq(
-        model=GROQ_MODEL,
-        api_key=GROQ_API_KEY,
+    return ChatGoogleGenerativeAI(
+        model=GEMINI_MODEL,
+        api_key=GEMINI_API_KEY,
         temperature=temperature,
         timeout=120,
     )

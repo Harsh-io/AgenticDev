@@ -20,8 +20,8 @@ paths:
 # ============================================================
 
 model:
-  provider: "groq"
-  name: "llama-3.3-70b-versatile"
+  provider: "gemini"
+  name: "gemini-2.5-flash"
   temperature: 0.2
   timeout_seconds: 120
 

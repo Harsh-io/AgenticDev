@@ -13,12 +13,12 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
 # ============================================================
-# GROQ (sole inference provider)
+# GEMINI (sole inference provider)
 # ============================================================
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
-GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 
 # ============================================================
@@ -35,11 +35,8 @@ FRONTEND_ORIGIN = os.getenv(
 # VALIDATION
 # ============================================================
 
-if not GROQ_API_KEY:
+if not GEMINI_API_KEY:
     raise RuntimeError(
-        "GROQ_API_KEY is not set. "
-        "Please configure GROQ_API_KEY in your .env file."
+        "GEMINI_API_KEY is not set. "
+        "Please configure GEMINI_API_KEY in your .env file."
     )
-
-os.environ["GROQ_API_KEY"] = GROQ_API_KEY
-os.environ["GROQ_MODEL"] = GROQ_MODEL

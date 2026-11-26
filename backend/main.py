@@ -63,7 +63,7 @@ app = FastAPI(
     version="1.0.0",
     description=(
         "Production-style AI coding agent "
-        "using LangChain + LangGraph with Groq models"
+        "using LangChain + LangGraph with Gemini models"
     ),
 )
 
@@ -208,7 +208,7 @@ async def health():
         "status": "ok",
         "service": "agenticdev-backend",
         "agent_framework": "langgraph",
-        "model_provider": "groq",
+        "model_provider": "gemini",
     }
 
 

@@ -286,7 +286,7 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     service: str = "agenticdev-backend"
     agent_framework: str = "langgraph"
-    model_provider: str = "groq"
+    model_provider: str = "gemini"
 
 
 class SessionMemoryEvent(BaseModel):

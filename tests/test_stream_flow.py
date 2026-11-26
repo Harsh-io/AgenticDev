@@ -11,7 +11,7 @@ def test_stream_workflow():
     data = res.json()
     print("Health check:", data)
     assert data["status"] == "ok"
-    assert data["model_provider"] == "groq"
+    assert data["model_provider"] == "gemini"
     
     # 2. Start streaming request
     print("Initiating streaming request...")
