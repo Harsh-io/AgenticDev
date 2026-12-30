@@ -250,8 +250,23 @@ export default function AgentActivity({
             {events.map((event, idx) => {
               const isRunning = activeIndexes.has(idx);
 
+              const valStatus = String(event.data?.status ?? "").toUpperCase();
+              const isValidation = event.type === "validation";
+              const isValidationSkipped =
+                isValidation &&
+                (event.status === "skipped" || valStatus === "SKIPPED");
+              const isValidationFailed =
+                isValidation &&
+                !isValidationSkipped &&
+                (event.status === "failed" ||
+                  valStatus === "FAILED" ||
+                  valStatus === "ERROR" ||
+                  event.data?.passed === false);
+
               const isCompleted =
                 !isRunning &&
+                !isValidationSkipped &&
+                !isValidationFailed &&
                 (event.status === "completed" ||
                   event.type === "agent_completed" ||
                   event.type === "success" ||
@@ -259,6 +274,10 @@ export default function AgentActivity({
 
               const Icon = isRunning
                 ? Loader2
+                : isValidationFailed
+                ? AlertCircle
+                : isValidationSkipped
+                ? CircleAlert
                 : isCompleted
                 ? CheckCircle2
                 : event.type === "agent_started" ||
@@ -278,6 +297,10 @@ export default function AgentActivity({
                       color={
                         isRunning
                           ? "var(--accent-primary)"
+                          : isValidationFailed
+                          ? "var(--error-color, #ef4444)"
+                          : isValidationSkipped
+                          ? "var(--warning-color, #f59e0b)"
                           : isCompleted
                           ? "var(--success-color)"
                           : undefined
@@ -333,6 +356,30 @@ export default function AgentActivity({
                           }}
                         >
                           Done
+                        </span>
+                      )}
+
+                      {isValidationSkipped && (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            color: "var(--warning-color, #f59e0b)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          Skipped
+                        </span>
+                      )}
+
+                      {isValidationFailed && (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            color: "var(--error-color, #ef4444)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {valStatus === "ERROR" ? "Error" : "Failed"}
                         </span>
                       )}
                     </div>
