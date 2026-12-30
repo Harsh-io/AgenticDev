@@ -31,9 +31,20 @@ from typing import Any, AsyncGenerator, TypedDict
 
 from langgraph.graph import StateGraph, END
 
-from langgraph_app.agents.planner import run_planner
+from langgraph_app.agents.planner import (
+    OFF_TOPIC_REPLY,
+    is_off_topic_reply,
+    run_planner,
+)
 from langgraph_app.agents.coder import run_coder
-from langgraph_app.agents.validator import run_validator
+from langgraph_app.agents.validator import (
+    STATUS_ERROR,
+    STATUS_FAILED,
+    STATUS_PASSED,
+    STATUS_SKIPPED,
+    VALID_STATUSES,
+    run_validator,
+)
 from langgraph_app.agents.reviewer import run_reviewer
 from langgraph_app.agents.llm import format_gemini_error
 
@@ -162,6 +173,10 @@ class WorkflowState(TypedDict):
     review_result: dict
     approved_plan: bool
     rejected: bool
+    off_topic: bool
+    rethink_requested: bool
+    rethink_feedback: str
+    plan_attempt: int
     error: str
     # asyncio.Queue for streaming events out to the runner
     event_queue: Any  # asyncio.Queue[dict | None]
@@ -173,10 +188,16 @@ class WorkflowState(TypedDict):
 
 async def planner_node(state: WorkflowState) -> dict:
     queue: asyncio.Queue = state["event_queue"]
+    is_rethink = bool(state.get("rethink_requested"))
+    plan_attempt = int(state.get("plan_attempt") or 1)
 
     await queue.put(_make_event(
         agent="Planner",
-        message="Analyzing your request and formulating an implementation plan...",
+        message=(
+            f"Re-thinking your request to create an improved plan (attempt {plan_attempt})..."
+            if is_rethink
+            else "Analyzing your request and formulating an implementation plan..."
+        ),
         event_type="agent_started",
         status="running",
     ))
@@ -190,22 +211,61 @@ async def planner_node(state: WorkflowState) -> dict:
         ))
 
     try:
-        plan = await run_planner(
-            prompt=state["prompt"],
-            project_context=state["project_context"],
-            on_status=on_planner_status,
-        )
+        if is_rethink:
+            plan = await run_planner(
+                prompt=state["prompt"],
+                project_context=state["project_context"],
+                on_status=on_planner_status,
+                previous_plan=state.get("plan", ""),
+                rethink_feedback=state.get("rethink_feedback", ""),
+                rethink_attempt=max(1, plan_attempt - 1),
+            )
+        else:
+            plan = await run_planner(
+                prompt=state["prompt"],
+                project_context=state["project_context"],
+                on_status=on_planner_status,
+            )
 
-        logger.info("Planner completed. Plan length=%d chars", len(plan))
+        if is_off_topic_reply(plan):
+            logger.info("Prompt classified as off-topic | run_id=%s", state["run_id"])
+
+            await queue.put(_make_event(
+                agent="Planner",
+                message=OFF_TOPIC_REPLY,
+                event_type="off_topic",
+                status="completed",
+                data={"off_topic": True, "reply": OFF_TOPIC_REPLY},
+            ))
+
+            return {
+                "plan": "",
+                "off_topic": True,
+                "rethink_requested": False,
+                "rethink_feedback": "",
+                "error": "",
+            }
+
+        logger.info("Planner completed (attempt=%d). Plan length=%d chars", plan_attempt, len(plan))
 
         await queue.put(_make_event(
             agent="Planner",
-            message="Implementation plan complete.",
+            message=(
+                f"Improved implementation plan ready (attempt {plan_attempt})."
+                if is_rethink
+                else "Implementation plan complete."
+            ),
             event_type="agent_completed",
             status="completed",
         ))
 
-        return {"plan": plan}
+        return {
+            "plan": plan,
+            "off_topic": False,
+            "rethink_requested": False,
+            "rethink_feedback": "",
+            "plan_attempt": plan_attempt,
+        }
 
     except Exception as exc:
         logger.exception("Planner failed: %s", exc)
@@ -261,24 +321,98 @@ async def plan_approval_node(state: WorkflowState) -> dict:
 
     approved = await wait_for_approval(run_id, PLAN_APPROVAL)
 
-    if approved and approved.status == "approved":
+    if approved and approved.status == "rethink":
+        edited_plan = getattr(approved, "edited_plan", None)
+        base_plan = (
+            edited_plan.strip()
+            if isinstance(edited_plan, str) and edited_plan.strip()
+            else plan
+        )
+        feedback = (getattr(approved, "reason", None) or "").strip()
+        next_attempt = int(state.get("plan_attempt") or 1) + 1
+
+        logger.info(
+            "Plan re-think requested by user | run_id=%s | next_attempt=%d",
+            run_id,
+            next_attempt,
+        )
+
         await queue.put(_make_event(
             agent="System",
-            message="Plan approved — coding will now begin.",
+            message=(
+                f"Re-thinking plan ({feedback})..."
+                if feedback
+                else "Re-thinking the user command to produce a better plan..."
+            ),
             event_type="status",
-            status="completed",
+            status="running",
+            data={"rethink": True, "plan_attempt": next_attempt},
         ))
 
+        return {
+            "approved_plan": False,
+            "rejected": False,
+            "rethink_requested": True,
+            "rethink_feedback": feedback,
+            "plan": base_plan,
+            "plan_attempt": next_attempt,
+        }
+
+    elif approved and approved.status == "approved":
+        edited_plan = getattr(approved, "edited_plan", None)
+        final_plan = (
+            edited_plan.strip()
+            if isinstance(edited_plan, str) and edited_plan.strip()
+            else plan
+        )
+        was_edited = final_plan != plan
+
+        if was_edited:
+            logger.info(
+                "Plan edited by user during approval | run_id=%s | length=%d chars",
+                run_id,
+                len(final_plan),
+            )
+
+        await queue.put(_make_event(
+            agent="System",
+            message=(
+                "Plan edited and approved — coding will now begin."
+                if was_edited
+                else "Plan approved — coding will now begin."
+            ),
+            event_type="status",
+            status="completed",
+            data={"plan_edited": was_edited, "plan": final_plan} if was_edited else None,
+        ))
+
+        if was_edited:
+            return {"approved_plan": True, "plan": final_plan}
         return {"approved_plan": True}
 
     else:
+        edited_plan = getattr(approved, "edited_plan", None) if approved else None
+        reject_reason = getattr(approved, "reason", None) if approved else None
+        reject_msg = (
+            f"Plan was rejected ({reject_reason}). Workflow stopped."
+            if reject_reason
+            else "Plan was rejected. Workflow stopped."
+        )
         await queue.put(_make_event(
             agent="System",
-            message="Plan was rejected. Workflow stopped.",
+            message=reject_msg,
             event_type="error",
             status="failed",
+            data={
+                "reason": reject_reason,
+                "edited_plan": edited_plan,
+            }
+            if (reject_reason or edited_plan)
+            else None,
         ))
 
+        if isinstance(edited_plan, str) and edited_plan.strip():
+            return {"approved_plan": False, "rejected": True, "plan": edited_plan.strip()}
         return {"approved_plan": False, "rejected": True}
 
 
@@ -356,6 +490,7 @@ async def coder_node(state: WorkflowState) -> dict:
 async def validator_node(state: WorkflowState) -> dict:
     queue: asyncio.Queue = state["event_queue"]
 
+    logger.info("[Validator] Running static validation on generated files...")
     await queue.put(_make_event(
         agent="Validator",
         message="Running static validation on generated files...",
@@ -364,39 +499,130 @@ async def validator_node(state: WorkflowState) -> dict:
     ))
 
     try:
-        validation_result = await run_validator(
-            coding_result=state["coding_result"],
-            prompt=state["prompt"],
-            plan=state["plan"],
+        raw_result = await run_validator(
+            coding_result=state.get("coding_result", {}),
+            prompt=state.get("prompt", ""),
+            project_context=state.get("project_context", ""),
+            plan=state.get("plan", ""),
         )
 
-        passed = validation_result.get("passed", True)
-        errors = validation_result.get("errors", [])
+        if not isinstance(raw_result, dict):
+            validation_result = {
+                "status": STATUS_ERROR,
+                "passed": False,
+                "validated_files": [],
+                "errors": [f"Validator returned invalid result: {raw_result!r}"],
+                "warnings": [],
+                "reason": "Validator returned None or invalid payload.",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": None,
+            }
+        else:
+            status_val = str(raw_result.get("status") or "").upper()
+            if status_val not in VALID_STATUSES:
+                status_val = STATUS_ERROR
+            # Strict invariant: only explicit PASSED status may set passed=True
+            passed_flag = status_val == STATUS_PASSED and bool(raw_result.get("passed") is True)
+            if status_val == STATUS_PASSED and not passed_flag:
+                status_val = STATUS_ERROR
 
-        msg = "Validation passed." if passed else f"Validation found issues: {'; '.join(errors[:3])}"
+            validation_result = {
+                **raw_result,
+                "status": status_val,
+                "passed": passed_flag,
+                "errors": list(raw_result.get("errors") or []),
+                "warnings": list(raw_result.get("warnings") or []),
+                "validated_files": list(raw_result.get("validated_files") or []),
+            }
+
+        status_val = validation_result["status"]
+        errors = validation_result["errors"]
+        warnings = validation_result["warnings"]
+        validated_files = validation_result["validated_files"]
+        reason = validation_result.get("reason") or ""
+
+        if status_val == STATUS_PASSED:
+            for file_path in validated_files:
+                logger.info("[Validator] Validating: %s", file_path)
+            logger.info("[Validator] Static validation completed successfully.")
+            logger.info("[Validator] Status: PASSED")
+            msg = "Static validation completed successfully."
+            event_status = "completed"
+        elif status_val == STATUS_FAILED:
+            logger.warning("[Validator] Validation failed.")
+            for err in errors:
+                logger.warning("[Validator] Error: %s", err)
+            logger.warning("[Validator] Status: FAILED")
+            msg = f"Validation failed: {'; '.join(errors[:3])}" if errors else "Validation failed."
+            event_status = "failed"
+        elif status_val == STATUS_SKIPPED:
+            skip_reason = reason or "Validation could not be executed."
+            logger.warning("[Validator] Validation skipped.")
+            logger.warning("[Validator] Reason: %s", skip_reason)
+            logger.warning("[Validator] Status: SKIPPED")
+            msg = f"Validation skipped. Reason: {skip_reason}"
+            event_status = "skipped"
+        else:
+            err_detail = reason or (errors[0] if errors else "Unexpected validation error.")
+            logger.error("[Validator] Unexpected validation error.")
+            logger.error("[Validator] Error: %s", err_detail)
+            logger.error("[Validator] Status: ERROR")
+            msg = f"Unexpected validation error: {err_detail}"
+            event_status = "failed"
 
         await queue.put(_make_event(
             agent="Validator",
             message=msg,
             event_type="validation",
-            status="completed",
-            data={"passed": passed, "errors": errors},
+            status=event_status,
+            data={
+                "status": status_val,
+                "passed": validation_result["passed"],
+                "errors": errors,
+                "warnings": warnings,
+                "reason": reason or None,
+                "validated_files": validated_files,
+                "exit_code": validation_result.get("exit_code"),
+            },
         ))
 
         return {"validation_result": validation_result}
 
     except Exception as exc:
-        logger.exception("Validator failed: %s", exc)
+        err_detail = f"{type(exc).__name__}: {exc}"
+        logger.exception("[Validator] Unexpected validation error: %s", err_detail)
+        logger.error("[Validator] Status: ERROR")
+
+        validation_result = {
+            "status": STATUS_ERROR,
+            "passed": False,
+            "validated_files": [],
+            "errors": [err_detail],
+            "warnings": [],
+            "reason": err_detail,
+            "stdout": "",
+            "stderr": "",
+            "exit_code": None,
+        }
 
         await queue.put(_make_event(
             agent="Validator",
-            message="Validation skipped due to error.",
+            message=f"Unexpected validation error: {err_detail}",
             event_type="validation",
-            status="completed",
-            data={"passed": True, "errors": []},
+            status="failed",
+            data={
+                "status": STATUS_ERROR,
+                "passed": False,
+                "errors": [err_detail],
+                "warnings": [],
+                "reason": err_detail,
+                "validated_files": [],
+                "exit_code": None,
+            },
         ))
 
-        return {"validation_result": {"passed": True, "errors": [], "warnings": []}}
+        return {"validation_result": validation_result}
 
 
 async def reviewer_node(state: WorkflowState) -> dict:
@@ -443,6 +669,7 @@ async def end_node(state: WorkflowState) -> dict:
     queue: asyncio.Queue = state["event_queue"]
     coding_result = state.get("coding_result", {})
     review_result = state.get("review_result", {})
+    validation_result = state.get("validation_result", {})
 
     await queue.put(_make_event(
         agent="System",
@@ -456,6 +683,7 @@ async def end_node(state: WorkflowState) -> dict:
                 "name": "generated-project",
                 "files": coding_result.get("files", []),
             },
+            "validation": validation_result,
             "ready_for_preview": True,
         },
     ))
@@ -497,17 +725,42 @@ async def rejected_node(state: WorkflowState) -> dict:
     return {}
 
 
+async def off_topic_node(state: WorkflowState) -> dict:
+    queue: asyncio.Queue = state["event_queue"]
+
+    await queue.put(_make_event(
+        agent="System",
+        message=OFF_TOPIC_REPLY,
+        event_type="run_completed",
+        status="completed",
+        data={
+            "run_id": state["run_id"],
+            "summary": OFF_TOPIC_REPLY,
+            "ready_for_preview": False,
+            "off_topic": True,
+        },
+    ))
+
+    await queue.put(None)
+
+    return {}
+
+
 # ============================================================
 # EDGE ROUTING
 # ============================================================
 
 def route_after_approval(state: WorkflowState) -> str:
+    if state.get("rethink_requested"):
+        return "planner"
     if state.get("rejected") or not state.get("approved_plan"):
         return "rejected"
     return "coder"
 
 
 def route_after_planner(state: WorkflowState) -> str:
+    if state.get("off_topic"):
+        return "off_topic"
     if state.get("error") and not state.get("plan"):
         return "rejected"
     return "plan_approval"
@@ -527,19 +780,24 @@ def build_graph() -> StateGraph:
     graph.add_node("reviewer", reviewer_node)
     graph.add_node("end", end_node)
     graph.add_node("rejected", rejected_node)
+    graph.add_node("off_topic", off_topic_node)
 
     graph.set_entry_point("planner")
 
     graph.add_conditional_edges(
         "planner",
         route_after_planner,
-        {"plan_approval": "plan_approval", "rejected": "rejected"},
+        {
+            "plan_approval": "plan_approval",
+            "rejected": "rejected",
+            "off_topic": "off_topic",
+        },
     )
 
     graph.add_conditional_edges(
         "plan_approval",
         route_after_approval,
-        {"coder": "coder", "rejected": "rejected"},
+        {"planner": "planner", "coder": "coder", "rejected": "rejected"},
     )
 
     graph.add_edge("coder", "validator")
@@ -547,6 +805,7 @@ def build_graph() -> StateGraph:
     graph.add_edge("reviewer", "end")
     graph.add_edge("end", END)
     graph.add_edge("rejected", END)
+    graph.add_edge("off_topic", END)
 
     return graph.compile()
 

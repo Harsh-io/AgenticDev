@@ -155,11 +155,23 @@ class CodingResult(BaseModel):
 
 class ValidationResult(BaseModel):
 
-    passed: bool
+    passed: bool = False
+
+    status: str = "ERROR"
+
+    reason: str | None = None
+
+    validated_files: list[str] = Field(
+        default_factory=list
+    )
 
     command: str | None = None
 
     output: str = ""
+
+    stdout: str = ""
+
+    stderr: str = ""
 
     errors: list[str] = Field(
         default_factory=list
@@ -217,6 +229,8 @@ class ApprovalRequest(BaseModel):
 
     reason: str | None = None
 
+    edited_plan: str | None = None
+
 
 class ApprovalResponse(BaseModel):
 
@@ -229,6 +243,10 @@ class ApprovalResponse(BaseModel):
     approved_by: str = "user"
 
     reason: str | None = None
+
+    edited_plan: str | None = None
+
+    rethink: bool = False
 
 
 # ============================================================
@@ -287,6 +305,15 @@ class HealthResponse(BaseModel):
     service: str = "agenticdev-backend"
     agent_framework: str = "langgraph"
     model_provider: str = "gemini"
+    observability: dict | None = None
+
+
+class FeedbackRequest(BaseModel):
+    run_id: str = Field(min_length=1, description="LangSmith run/trace ID")
+    key: str = Field(min_length=1, description="Feedback metric key (e.g. user_rating, plan_quality)")
+    score: float | int | bool | None = None
+    value: str | int | float | bool | None = None
+    comment: str | None = None
 
 
 class SessionMemoryEvent(BaseModel):

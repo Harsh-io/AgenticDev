@@ -45,6 +45,10 @@ class ApprovalRequest:
 
     reason: str | None = None
 
+    edited_plan: str | None = None
+
+    rethink: bool = False
+
     event: asyncio.Event | None = None
 
     def __post_init__(self):
@@ -151,6 +155,8 @@ def resolve_approval(
     approved: bool,
     approved_by: str = "user",
     reason: str | None = None,
+    edited_plan: str | None = None,
+    rethink: bool = False,
 ) -> ApprovalRequest | None:
 
     approval = get_approval(
@@ -166,17 +172,28 @@ def resolve_approval(
 
         return approval
 
-    approval.status = (
-        "approved"
-        if approved
-        else "rejected"
-    )
+    approval.rethink = bool(rethink)
+
+    if rethink:
+        approval.status = "rethink"
+    else:
+        approval.status = (
+            "approved"
+            if approved
+            else "rejected"
+        )
 
     approval.approved_by = (
         approved_by
     )
 
     approval.reason = reason
+
+    approval.edited_plan = (
+        edited_plan.strip()
+        if isinstance(edited_plan, str) and edited_plan.strip()
+        else None
+    )
 
     approval.resolved_at = (
         datetime.now(
@@ -357,4 +374,8 @@ def approval_to_dict(
         ),
 
         "reason": approval.reason,
+
+        "edited_plan": approval.edited_plan,
+
+        "rethink": approval.rethink,
     }

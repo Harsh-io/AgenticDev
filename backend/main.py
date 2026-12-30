@@ -21,8 +21,15 @@ from models import (
     AgentRunRequest,
     AgentRunResponse,
     ApprovalResponse,
+    FeedbackRequest,
     ProjectFile,
     ProjectSnapshot,
+)
+
+from observability.langsmith import (
+    configure_langsmith,
+    get_langsmith_status,
+    log_feedback,
 )
 
 from langgraph_app.workflow.runner import (
@@ -53,6 +60,9 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger("agenticdev")
+
+# Configure LangSmith observability on startup (safe no-op when unconfigured)
+configure_langsmith()
 
 
 # ============================================================
@@ -210,7 +220,37 @@ async def health():
         "service": "agenticdev-backend",
         "agent_framework": "langgraph",
         "model_provider": "gemini",
+        "observability": get_langsmith_status(),
     }
+
+
+# ============================================================
+# OBSERVABILITY (LANGSMITH)
+# ============================================================
+
+@app.get("/api/observability/status")
+async def observability_status():
+    """
+    Returns safe, secret-redacted LangSmith observability configuration status.
+    """
+    return get_langsmith_status()
+
+
+@app.post("/api/observability/feedback")
+async def submit_observability_feedback(
+    request: FeedbackRequest,
+):
+    """
+    Logs debugging or evaluation feedback for a LangSmith trace.
+    """
+    result = log_feedback(
+        request.run_id,
+        key=request.key,
+        score=request.score,
+        value=request.value,
+        comment=request.comment,
+    )
+    return result
 
 
 # ============================================================
@@ -518,6 +558,16 @@ async def submit_approval(
             ),
         )
 
+    if (
+        request.approved
+        and request.edited_plan is not None
+        and not request.edited_plan.strip()
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="edited_plan cannot be empty when approving.",
+        )
+
     # --------------------------------------------------------
     # Resolve approval
     # --------------------------------------------------------
@@ -528,14 +578,18 @@ async def submit_approval(
         approved=request.approved,
         approved_by=request.approved_by,
         reason=request.reason,
+        edited_plan=request.edited_plan,
+        rethink=request.rethink,
     )
 
     logger.info(
         "APPROVAL RESOLVED | run_id=%s | "
-        "type=%s | approved=%s",
+        "type=%s | approved=%s | rethink=%s | plan_edited=%s",
         run_id,
         request.approval_type,
         request.approved,
+        request.rethink,
+        bool(request.edited_plan and request.edited_plan.strip()),
     )
 
     return {
@@ -543,6 +597,8 @@ async def submit_approval(
         "run_id": run_id,
         "approval_type": request.approval_type,
         "approved": request.approved,
+        "rethink": request.rethink,
+        "plan_edited": bool(request.edited_plan and request.edited_plan.strip()),
     }
 
 
