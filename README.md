@@ -106,6 +106,8 @@ The backend runs on `http://localhost:8000` by default.
 | `GET` | `/api/agent/{run_id}/approval` | Read a pending approval |
 | `POST` | `/api/agent/{run_id}/approval` | Approve or reject a plan |
 | `GET` | `/api/agent/session/{session_id}/memory` | Read recent session events |
+| `GET` | `/api/observability/status` | Check LangSmith tracing configuration status |
+| `POST` | `/api/observability/feedback` | Submit evaluation/debug feedback for a LangSmith run |
 
 Example request:
 
@@ -136,6 +138,23 @@ The default model configuration includes:
 
 Set `GEMINI_API_KEY` in your `.env` file. You can optionally override the
 default model by setting `GEMINI_MODEL`.
+
+### LangSmith Observability (Optional)
+
+AgenticDev integrates with **LangSmith** for tracing, debugging, monitoring,
+and evaluation across the LangGraph workflow and all agents (Planner, Coder,
+Validator, Reviewer, and Gemini LLM calls):
+
+```env
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_...
+LANGSMITH_PROJECT=agenticdev
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+```
+
+Legacy `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT`, and
+`LANGCHAIN_ENDPOINT` environment variables are also supported automatically.
+Tracing is safely disabled when no API key is configured.
 
 Set the frontend API URL when the backend is not running locally:
 

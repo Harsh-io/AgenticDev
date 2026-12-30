@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from langgraph_app.agents.llm import invoke_with_retry_and_fallback
 from langgraph_app.workflow.task_context import task_context_section
+from observability.langsmith import trace_agent
 
 
 SYSTEM_PROMPT = """\
@@ -53,6 +54,7 @@ Return your result as JSON:
 """
 
 
+@trace_agent(name="agent.reviewer", run_type="chain", tags=["agent", "reviewer"])
 async def run_reviewer(
     coding_result: dict,
     validation_result: dict,
@@ -70,10 +72,17 @@ async def run_reviewer(
         for f in coding_result.get("files", [])
     ]
 
+    validation_status = str(validation_result.get("status") or "").upper()
+    if validation_status not in ("PASSED", "FAILED", "SKIPPED", "ERROR"):
+        validation_status = "PASSED" if validation_result.get("passed") is True else "ERROR"
+    validation_passed = validation_status == "PASSED" and bool(validation_result.get("passed") is True)
+
     user_content = (
         f"USER REQUEST:\n{prompt}\n\n"
         f"APPROVED PLAN:\n{plan}\n\n"
-        f"VALIDATION PASSED: {validation_result.get('passed', True)}\n"
+        f"VALIDATION STATUS: {validation_status}\n"
+        f"VALIDATION PASSED: {validation_passed}\n"
+        f"VALIDATION REASON: {validation_result.get('reason') or ''}\n"
         f"VALIDATION ERRORS: {validation_result.get('errors', [])}\n"
         f"VALIDATION WARNINGS: {validation_result.get('warnings', [])}\n\n"
         f"GENERATED FILES PREVIEW:\n" + "\n---\n".join(files_preview)

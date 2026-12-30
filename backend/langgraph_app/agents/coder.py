@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from langgraph_app.agents.llm import invoke_with_retry_and_fallback
 from langgraph_app.workflow.task_context import task_context_section
+from observability.langsmith import trace_agent
 
 
 SYSTEM_PROMPT = """\
@@ -53,6 +54,7 @@ IMPORTANT:
 """
 
 
+@trace_agent(name="agent.coder", run_type="chain", tags=["agent", "coder"])
 async def run_coder(plan: str, project_context: str, prompt: str) -> str:
     """
     Invoke the coder and return the raw JSON string response.

@@ -22,7 +22,7 @@ paths:
 model:
   provider: "gemini"
   name: "gemini-3.8-flash"
-  fallback_name: "gemini-2.5-flash"
+  fallback_name: "gemini-3.5-flash-lite"
   timeout_seconds: 60
   max_retries: 3
 
@@ -35,6 +35,17 @@ workflow:
   require_plan_approval: true
   require_build_approval: false
   approval_timeout_seconds: 300
+
+# ============================================================
+# Observability & Tracing (LangSmith)
+# All values can be overridden by environment variables.
+# ============================================================
+
+observability:
+  provider: "langsmith"
+  enabled: true
+  project: "agenticdev"
+  endpoint: "https://api.smith.langchain.com"
 
 # ============================================================
 # Frontend

@@ -19,6 +19,7 @@ from models import ProjectSnapshot
 
 from langgraph_app.workflow.graph import get_compiled_graph, WorkflowState
 from langgraph_app.agents.llm import format_gemini_error
+from observability.langsmith import build_run_config, configure_langsmith
 
 
 logger = logging.getLogger("agenticdev.langgraph.runner")
@@ -111,9 +112,13 @@ async def run_langgraph_workflow(
     in main.py (same interface as the former run_adk_workflow).
     """
 
+    tracing_status = configure_langsmith()
+
     logger.info(
-        "LANGGRAPH RUN START | run_id=%s | prompt=%s",
+        "LANGGRAPH RUN START | run_id=%s | tracing=%s | project=%s | prompt=%s",
         session_id,
+        tracing_status.get("enabled"),
+        tracing_status.get("project"),
         prompt[:80],
     )
 
@@ -132,17 +137,26 @@ async def run_langgraph_workflow(
         "review_result": {},
         "approved_plan": False,
         "rejected": False,
+        "off_topic": False,
+        "rethink_requested": False,
+        "rethink_feedback": "",
+        "plan_attempt": 1,
         "error": "",
         "event_queue": event_queue,
     }
 
     graph = get_compiled_graph()
+    run_config = build_run_config(
+        session_id,
+        prompt=prompt,
+        project=project,
+    )
 
     # Run the graph in a background task so we can concurrently
     # read from the queue and yield SSE events.
     async def _run_graph():
         try:
-            await graph.ainvoke(initial_state)
+            await graph.ainvoke(initial_state, config=run_config)
         except Exception as exc:
             logger.exception(
                 "Graph raised an unhandled exception | run_id=%s",
