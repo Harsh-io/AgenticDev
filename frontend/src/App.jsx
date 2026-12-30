@@ -15,12 +15,22 @@ import PreviewPage from "./components/PreviewPage";
 
 import { runProject } from "./runtime/webcontainer";
 
+import { useAuth } from "./context/AuthContext";
 import {
   checkBackend,
   fetchSessionMemory,
   resolveApproval,
+  setUnauthorizedHandler,
   streamAgent,
 } from "./services/api";
+import {
+  createProject,
+  createRunHistoryEntry,
+  deleteProject,
+  listProjects,
+  listRunHistory,
+  updateProject,
+} from "./services/storage";
 
 
 /* ============================================================
@@ -394,6 +404,8 @@ function generateSrcDoc(files) {
    ============================================================ */
 
 export default function App() {
+  const { user, signOut, handleSessionExpired } = useAuth();
+
   const [dark, setDark] = useState(() => {
     const saved =
       localStorage.getItem("ai_studio_theme");
@@ -409,31 +421,50 @@ export default function App() {
   const [projectName, setProjectName] =
     useState("my-web-app");
 
+  const [currentProjectId, setCurrentProjectId] =
+    useState(null);
+
+  const [savedProjects, setSavedProjects] =
+    useState([]);
+
+  const [projectsLoading, setProjectsLoading] =
+    useState(false);
+
+  const [projectsError, setProjectsError] =
+    useState(null);
+
+  const [creatingProject, setCreatingProject] =
+    useState(false);
+
+  const [runHistory, setRunHistory] =
+    useState([]);
+
+  const [runHistoryLoading, setRunHistoryLoading] =
+    useState(false);
+
+  const [runHistoryError, setRunHistoryError] =
+    useState(null);
+
+  const [saveStatus, setSaveStatus] =
+    useState("idle"); // "idle" | "saving" | "saved" | "error"
+
+  const [saveError, setSaveError] =
+    useState(null);
+
   const [projectMode, setProjectMode] =
     useState("create");
 
   const [files, setFiles] =
-    useState(() => {
-      const saved =
-        localStorage.getItem("ai_studio_files");
+    useState(defaultDemoFiles);
 
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
+  const currentProjectIdRef = useRef(currentProjectId);
+  useEffect(() => {
+    currentProjectIdRef.current = currentProjectId;
+  }, [currentProjectId]);
 
-          if (
-            Array.isArray(parsed) &&
-            parsed.length > 0
-          ) {
-            return parsed;
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      return defaultDemoFiles;
-    });
+  const skipNextAutoSaveRef = useRef(false);
+  const saveTimerRef = useRef(null);
+  const lastSavedSnapshotRef = useRef("");
 
   const [selectedPath, setSelectedPath] =
     useState("index.html");
@@ -571,12 +602,163 @@ export default function App() {
   }, [dark]);
 
 
+  const refreshUserData = useCallback(async () => {
+    if (!user?.id) {
+      setSavedProjects([]);
+      setRunHistory([]);
+      setCurrentProjectId(null);
+      setProjectsError(null);
+      setRunHistoryError(null);
+      return;
+    }
+
+    setProjectsLoading(true);
+    setRunHistoryLoading(true);
+    setProjectsError(null);
+    setRunHistoryError(null);
+
+    try {
+      const projects = await listProjects(user.id);
+      setSavedProjects(projects);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setProjectsError(msg);
+      console.warn("[Storage] Failed to load projects:", msg);
+    } finally {
+      setProjectsLoading(false);
+    }
+
+    try {
+      const history = await listRunHistory({ userId: user.id, limit: 50 });
+      setRunHistory(history);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRunHistoryError(msg);
+      console.warn("[Storage] Failed to load run history:", msg);
+    } finally {
+      setRunHistoryLoading(false);
+    }
+  }, [user?.id]);
+
   useEffect(() => {
-    localStorage.setItem(
-      "ai_studio_files",
-      JSON.stringify(files)
-    );
-  }, [files]);
+    void refreshUserData();
+  }, [refreshUserData]);
+
+
+  const ensureActiveProjectId = useCallback(
+    async (nameHint, filesSnapshot) => {
+      if (currentProjectIdRef.current) {
+        return currentProjectIdRef.current;
+      }
+      if (!user?.id) return null;
+
+      const created = await createProject({
+        userId: user.id,
+        name: nameHint || projectName || "my-web-app",
+        files: filesSnapshot || filesRef.current,
+      });
+
+      currentProjectIdRef.current = created.id;
+      setCurrentProjectId(created.id);
+      lastSavedSnapshotRef.current = JSON.stringify(created.files);
+      setSavedProjects((cur) => [
+        created,
+        ...cur.filter((p) => p.id !== created.id),
+      ]);
+      return created.id;
+    },
+    [projectName, user?.id]
+  );
+
+
+  const recordRunHistory = useCallback(
+    async ({ status, output, errorMessage = null, projectIdOverride = null, nameHint = null, filesSnapshot = null }) => {
+      if (!user?.id) return;
+      try {
+        const targetProjectId =
+          projectIdOverride ||
+          currentProjectIdRef.current ||
+          (await ensureActiveProjectId(nameHint, filesSnapshot));
+
+        if (!targetProjectId) return;
+
+        const entry = await createRunHistoryEntry({
+          projectId: targetProjectId,
+          userId: user.id,
+          status,
+          output,
+          errorMessage,
+        });
+
+        setRunHistory((cur) => [entry, ...cur]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn("[Storage] Failed to save run history:", msg);
+        setRunHistoryError(msg);
+      }
+    },
+    [ensureActiveProjectId, user?.id]
+  );
+
+
+  useEffect(() => {
+    if (!user?.id || !currentProjectId) {
+      return;
+    }
+
+    const serialized = JSON.stringify(files);
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      lastSavedSnapshotRef.current = serialized;
+      return;
+    }
+
+    if (serialized === lastSavedSnapshotRef.current) {
+      return;
+    }
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+
+    saveTimerRef.current = setTimeout(async () => {
+      setSaveStatus("saving");
+      setSaveError(null);
+      try {
+        const updated = await updateProject({
+          id: currentProjectId,
+          userId: user.id,
+          name: projectName,
+          files,
+        });
+        lastSavedSnapshotRef.current = serialized;
+        setSaveStatus("saved");
+        setSavedProjects((cur) => [
+          updated,
+          ...cur.filter((p) => p.id !== updated.id),
+        ]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setSaveStatus("error");
+        setSaveError(msg);
+        console.warn("[Storage] Auto-save failed:", msg);
+      }
+    }, 800);
+
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [currentProjectId, files, projectName, user?.id]);
+
+
+  useEffect(() => {
+    setUnauthorizedHandler((msg) => {
+      void handleSessionExpired(msg);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [handleSessionExpired]);
 
 
   useEffect(() => {
@@ -804,7 +986,7 @@ export default function App() {
 
   const handleCreateNewProject =
     useCallback(
-      (name) => {
+      async (name) => {
         const cleanName =
           name.trim() || "my-web-app";
 
@@ -850,6 +1032,42 @@ body {
           },
         ];
 
+        setCreatingProject(true);
+        setProjectsError(null);
+        setSaveError(null);
+
+        try {
+          if (user?.id) {
+            const created = await createProject({
+              userId: user.id,
+              name: cleanName,
+              files: initialFiles,
+            });
+            currentProjectIdRef.current = created.id;
+            setCurrentProjectId(created.id);
+            skipNextAutoSaveRef.current = true;
+            lastSavedSnapshotRef.current = JSON.stringify(initialFiles);
+            setSaveStatus("saved");
+            setSavedProjects((cur) => [
+              created,
+              ...cur.filter((p) => p.id !== created.id),
+            ]);
+          } else {
+            currentProjectIdRef.current = null;
+            setCurrentProjectId(null);
+            setSaveStatus("idle");
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setProjectsError(msg);
+          setSaveStatus("error");
+          setSaveError(msg);
+          setCreatingProject(false);
+          return;
+        } finally {
+          setCreatingProject(false);
+        }
+
         setProjectMode("create");
 
         setProjectName(cleanName);
@@ -879,7 +1097,7 @@ body {
           ),
           makeEvent(
             "success",
-            "3 initial files ready for AI instructions."
+            "3 initial files saved to Supabase."
           ),
         ]);
 
@@ -898,12 +1116,90 @@ body {
 
         setViewMode("workspace");
       },
-      []
+      [user?.id]
     );
+
+
+  const handleOpenSavedProject = useCallback(
+    (project) => {
+      if (!project) return;
+      const projectFiles =
+        Array.isArray(project.files) && project.files.length > 0
+          ? project.files
+          : defaultDemoFiles;
+      const firstPath = projectFiles[0]?.path || "index.html";
+
+      currentProjectIdRef.current = project.id;
+      setCurrentProjectId(project.id);
+      skipNextAutoSaveRef.current = true;
+      lastSavedSnapshotRef.current = JSON.stringify(projectFiles);
+      setSaveStatus("saved");
+      setSaveError(null);
+
+      setProjectMode("edit");
+      setProjectName(project.name || "my-web-app");
+      setFiles(projectFiles);
+      setSelectedPath(firstPath);
+      setOpenFiles(projectFiles.slice(0, 5).map((f) => f.path));
+      setPreviewUrl(null);
+      setApproval(null);
+      setRunId(null);
+      setWorkflowStatus("idle");
+      setChanges([]);
+      setEvents([
+        makeEvent(
+          "status",
+          `Opened saved project: ${project.name}`
+        ),
+        makeEvent(
+          "success",
+          `${projectFiles.length} files loaded from Supabase.`
+        ),
+      ]);
+      setMessages([
+        {
+          id: crypto.randomUUID(),
+          sender: "assistant",
+          content: `Loaded saved project "${project.name}". Ask me to add features or modify any file.`,
+          timestamp: new Date().toISOString(),
+          modifiedFiles: projectFiles.slice(0, 5).map((f) => f.path),
+        },
+      ]);
+      setViewMode("workspace");
+    },
+    []
+  );
+
+
+  const handleDeleteProject = useCallback(
+    async (projectId) => {
+      if (!user?.id || !projectId) return;
+      setProjectsError(null);
+      try {
+        await deleteProject({ id: projectId, userId: user.id });
+        setSavedProjects((cur) => cur.filter((p) => p.id !== projectId));
+        setRunHistory((cur) => cur.filter((r) => r.projectId !== projectId));
+        if (currentProjectIdRef.current === projectId) {
+          currentProjectIdRef.current = null;
+          setCurrentProjectId(null);
+          setSaveStatus("idle");
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setProjectsError(msg);
+      }
+    },
+    [user?.id]
+  );
 
 
   const handleOpenSample =
     useCallback(() => {
+      currentProjectIdRef.current = null;
+      setCurrentProjectId(null);
+      setSaveStatus("idle");
+      setSaveError(null);
+
       setProjectMode("edit");
 
       setProjectName("xo-studio");
@@ -1199,6 +1495,16 @@ body {
             setWorkflowStatus("rejected");
 
             setRunning(false);
+
+            void recordRunHistory({
+              status: "rejected",
+              output: {
+                run_id: runId,
+                approval_type: approval.approval_type,
+                reason,
+              },
+              errorMessage: reason || "Plan rejected by user.",
+            });
 
             setMessages((cur) => [
               ...cur,
@@ -1688,6 +1994,15 @@ body {
 
               setWorkflowStatus("idle");
               setRunning(false);
+
+              void recordRunHistory({
+                status: "off_topic",
+                output: {
+                  run_id: response.run_id || null,
+                  prompt: trimmedPrompt,
+                  summary: replyText,
+                },
+              });
             } else if (
               isReadyForPreview !== false &&
               generatedFiles.length > 0
@@ -1703,11 +2018,66 @@ body {
                 "edit"
               );
 
-              setProjectName(
+              const nextProjectName =
                 projectData?.name ||
-                  projectName ||
-                  "ai-generated-project"
+                projectName ||
+                "ai-generated-project";
+
+              setProjectName(
+                nextProjectName
               );
+
+              // Persist updated project files and run history immediately.
+              void (async () => {
+                try {
+                  let activeId = currentProjectIdRef.current;
+                  if (user?.id) {
+                    if (activeId) {
+                      setSaveStatus("saving");
+                      const updated = await updateProject({
+                        id: activeId,
+                        userId: user.id,
+                        name: nextProjectName,
+                        files: generatedFiles,
+                      });
+                      lastSavedSnapshotRef.current = JSON.stringify(generatedFiles);
+                      setSaveStatus("saved");
+                      setSavedProjects((cur) => [
+                        updated,
+                        ...cur.filter((p) => p.id !== updated.id),
+                      ]);
+                    } else {
+                      activeId = await ensureActiveProjectId(
+                        nextProjectName,
+                        generatedFiles
+                      );
+                      setSaveStatus("saved");
+                    }
+
+                    await recordRunHistory({
+                      projectIdOverride: activeId,
+                      status: "completed",
+                      output: {
+                        run_id: response.run_id || null,
+                        prompt: trimmedPrompt,
+                        summary: responseSummary || "Project generated successfully.",
+                        file_count: generatedFiles.length,
+                        files: generatedFiles.map((f) => f.path),
+                        validation_status:
+                          response.data?.validation?.status ||
+                          response.validation?.status ||
+                          null,
+                      },
+                    });
+                  }
+                } catch (saveErr) {
+                  const errMsg =
+                    saveErr instanceof Error ? saveErr.message : String(saveErr);
+                  setSaveStatus("error");
+                  setSaveError(errMsg);
+                  console.warn("[Storage] Post-run save failed:", errMsg);
+                }
+              })();
 
 
               const nextSelectedPath =
@@ -1910,6 +2280,14 @@ body {
           ...cur,
           `ERROR: ${message}`,
         ]);
+
+        void recordRunHistory({
+          status: "failed",
+          output: {
+            prompt: trimmedPrompt,
+          },
+          errorMessage: message,
+        });
 
         setMessages((cur) => [
           ...cur,
@@ -2277,6 +2655,21 @@ body {
         onToggleTheme={() =>
           setDark((value) => !value)
         }
+
+        userEmail={user?.email}
+
+        onSignOut={signOut}
+
+        savedProjects={savedProjects}
+        projectsLoading={projectsLoading}
+        projectsError={projectsError}
+        onOpenProject={handleOpenSavedProject}
+        onDeleteProject={handleDeleteProject}
+        onRefreshProjects={refreshUserData}
+        runHistory={runHistory}
+        runHistoryLoading={runHistoryLoading}
+        runHistoryError={runHistoryError}
+        creatingProject={creatingProject}
       />
     );
   }
@@ -2297,6 +2690,14 @@ body {
         }
 
         projectName={projectName}
+
+        userEmail={user?.email}
+
+        onSignOut={signOut}
+
+        saveStatus={saveStatus}
+
+        saveError={saveError}
 
         onRunProject={() => {
           /*

@@ -2,6 +2,7 @@ import {
   Download,
   FolderGit2,
   FolderPlus,
+  LogOut,
   Moon,
   Play,
   Sparkles,
@@ -15,6 +16,10 @@ export default function TopBar({
   onRunProject,
   onDownloadProject,
   onOpenLauncher,
+  userEmail,
+  onSignOut,
+  saveStatus,
+  saveError,
 }) {
   const handleDownload = () => {
     console.log("DOWNLOAD BUTTON CLICKED");
@@ -49,6 +54,36 @@ export default function TopBar({
           <strong>
             {projectName || "Untitled Project"}
           </strong>
+
+          {saveStatus && saveStatus !== "idle" && (
+            <span
+              title={saveError || undefined}
+              style={{
+                fontSize: "11px",
+                fontWeight: 600,
+                padding: "2px 7px",
+                borderRadius: "9999px",
+                background:
+                  saveStatus === "error"
+                    ? "var(--error-bg)"
+                    : saveStatus === "saving"
+                      ? "var(--warning-bg)"
+                      : "var(--success-bg)",
+                color:
+                  saveStatus === "error"
+                    ? "var(--error-color)"
+                    : saveStatus === "saving"
+                      ? "var(--warning-color)"
+                      : "var(--success-color)",
+              }}
+            >
+              {saveStatus === "saving"
+                ? "Saving…"
+                : saveStatus === "error"
+                  ? "Save failed"
+                  : "Saved"}
+            </span>
+          )}
 
           <button
             type="button"
@@ -105,6 +140,28 @@ export default function TopBar({
               : "Dark Mode"}
           </span>
         </button>
+
+        {userEmail && (
+          <span
+            className="project-pill"
+            title={userEmail}
+            style={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          >
+            {userEmail}
+          </span>
+        )}
+
+        {onSignOut && (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={onSignOut}
+            title="Sign out"
+          >
+            <LogOut size={13} />
+            <span>Sign Out</span>
+          </button>
+        )}
       </div>
     </header>
   );
