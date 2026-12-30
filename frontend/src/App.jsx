@@ -1125,43 +1125,77 @@ body {
 
   const handleApproval =
     useCallback(
-      async (approved) => {
+      async (approved, reasonArg, editedPlan = null, rethink = false) => {
         if (!runId || !approval) {
           return;
         }
 
         setApprovalLoading(true);
 
+        const originalPlan =
+          typeof approval.data?.plan === "string"
+            ? approval.data.plan.trim()
+            : "";
+        const normalizedEditedPlan =
+          typeof editedPlan === "string" && editedPlan.trim()
+            ? editedPlan.trim()
+            : null;
+        const planWasEdited =
+          Boolean(normalizedEditedPlan) &&
+          normalizedEditedPlan !== originalPlan;
+
+        const reason =
+          (typeof reasonArg === "string" && reasonArg.trim()) ||
+          (rethink
+            ? "Re-think requested from AgenticDev UI."
+            : approved
+              ? planWasEdited
+                ? "Plan edited and approved from AgenticDev UI."
+                : "Approved from AgenticDev UI."
+              : "Rejected from AgenticDev UI.");
+
         try {
           setEvents((cur) => [
             ...cur,
             makeEvent(
-              approved
-                ? "success"
-                : "error",
-              approved
-                ? `Human approved: ${approval.approval_type}`
-                : `Human rejected: ${approval.approval_type}`
+              rethink
+                ? "status"
+                : approved
+                  ? "success"
+                  : "error",
+              rethink
+                ? "Human requested plan re-think"
+                : approved
+                  ? planWasEdited
+                    ? `Human edited & approved: ${approval.approval_type}`
+                    : `Human approved: ${approval.approval_type}`
+                  : `Human rejected: ${approval.approval_type}`
             ),
           ]);
 
           setLogs((cur) => [
             ...cur,
-            approved
-              ? `Human approval granted: ${approval.approval_type}`
-              : `Human approval rejected: ${approval.approval_type}`,
+            rethink
+              ? "Re-thinking plan requested by user..."
+              : approved
+                ? planWasEdited
+                  ? `Plan edited and approved: ${approval.approval_type}`
+                  : `Human approval granted: ${approval.approval_type}`
+                : `Human approval rejected: ${approval.approval_type}`,
           ]);
 
           await resolveApproval(
             runId,
             approval.approval_type,
-            approved,
-            approved
-              ? "Approved from AgenticDev UI."
-              : "Rejected from AgenticDev UI."
+            rethink ? false : approved,
+            reason,
+            planWasEdited ? normalizedEditedPlan : null,
+            rethink
           );
 
-          if (!approved) {
+          if (rethink) {
+            setWorkflowStatus("planning");
+          } else if (!approved) {
             setWorkflowStatus("rejected");
 
             setRunning(false);
@@ -1224,6 +1258,7 @@ body {
       autoRunDoneRef.current = false;
 
       let runCompletedSeen = false;
+      let isOffTopicResponse = false;
 
       setApproval(null);
 
@@ -1523,17 +1558,51 @@ body {
               event.type ===
               "validation"
             ) {
+              const rawStatus = String(
+                event.data?.status ?? ""
+              ).toUpperCase();
+              const validationStatus = [
+                "PASSED",
+                "FAILED",
+                "SKIPPED",
+                "ERROR",
+              ].includes(rawStatus)
+                ? rawStatus
+                : event.data?.passed === true
+                ? "PASSED"
+                : "ERROR";
               const passed =
-                event.data?.passed;
+                validationStatus === "PASSED" &&
+                event.data?.passed === true;
+
+              const logMsg = passed
+                ? "Validation passed."
+                : validationStatus === "SKIPPED"
+                ? event.message ||
+                  `Validation skipped.${
+                    event.data?.reason
+                      ? ` Reason: ${event.data.reason}`
+                      : ""
+                  }`
+                : validationStatus === "FAILED"
+                ? event.message || "Validation failed."
+                : event.message || "Unexpected validation error.";
 
               setLogs((cur) => [
                 ...cur,
-                passed
-                  ? "Validation passed."
-                  : "Validation failed.",
+                logMsg,
               ]);
             }
 
+
+            if (
+              event.type ===
+              "off_topic"
+            ) {
+              isOffTopicResponse = true;
+              setWorkflowStatus("idle");
+              setRunning(false);
+            }
 
             /* ====================================================
                COMPLETION
@@ -1592,7 +1661,34 @@ body {
               [];
 
 
-            if (
+            const isOffTopic = Boolean(
+              response.off_topic ||
+                response.data?.off_topic
+            );
+
+            if (isOffTopic) {
+              isOffTopicResponse = true;
+
+              const replyText =
+                responseSummary ||
+                response.message ||
+                "please Tell me what you want to build and I will analyze it, create a plan, ask for approval, code it, validate it, and show the preview.";
+
+              setMessages((cur) => [
+                ...cur,
+                {
+                  id: crypto.randomUUID(),
+                  sender: "assistant",
+                  content: replyText,
+                  timestamp:
+                    new Date().toISOString(),
+                  status: "done",
+                },
+              ]);
+
+              setWorkflowStatus("idle");
+              setRunning(false);
+            } else if (
               isReadyForPreview !== false &&
               generatedFiles.length > 0
             ) {
@@ -1776,6 +1872,7 @@ body {
          */
         if (
           runCompletedSeen &&
+          !isOffTopicResponse &&
           !autoRunDoneRef.current
         ) {
           autoRunProject(

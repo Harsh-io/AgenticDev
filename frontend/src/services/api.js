@@ -16,8 +16,23 @@ export async function resolveApproval(
   runId,
   approvalType,
   approved,
-  reason
+  reason,
+  editedPlan = null,
+  rethink = false
 ) {
+  const payload = {
+    run_id: runId,
+    approval_type: approvalType,
+    approved,
+    approved_by: "user",
+    reason,
+    rethink: Boolean(rethink),
+  };
+
+  if (typeof editedPlan === "string" && editedPlan.trim()) {
+    payload.edited_plan = editedPlan;
+  }
+
   const response = await fetch(
     `${API_BASE}/api/agent/${runId}/approval`,
     {
@@ -25,13 +40,7 @@ export async function resolveApproval(
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        run_id: runId,
-        approval_type: approvalType,
-        approved,
-        approved_by: "user",
-        reason,
-      }),
+      body: JSON.stringify(payload),
     }
   );
 
