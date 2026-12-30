@@ -43,6 +43,7 @@ models/
 *.pt
 *.pth
 *.onnx
+*.db
 
 # Keep dependency lockfile and project files tracked
 
