@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
+    "@supabase/supabase-js": "^2.121.0",
     "@webcontainer/api": "^1.6.1",
     "jszip": "^3.10.2",
     "lucide-react": "^0.468.0",

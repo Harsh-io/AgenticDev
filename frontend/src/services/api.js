@@ -1,8 +1,36 @@
+import { supabase } from "../lib/supabase";
+
 const API_BASE = (
   import.meta.env.VITE_API_URL ||
   import.meta.env.VITE_API_BASE_URL ||
   "http://localhost:8000"
 ).replace(/\/+$/, "");
+
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = typeof handler === "function" ? handler : null;
+}
+
+async function getAuthHeaders(extraHeaders = {}) {
+  const headers = { ...extraHeaders };
+
+  if (supabase) {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+
+  return headers;
+}
+
+function handleUnauthorized(response) {
+  if (response.status === 401 && unauthorizedHandler) {
+    unauthorizedHandler("Your session has expired. Please sign in again.");
+  }
+}
 
 export async function checkBackend() {
   const response = await fetch(`${API_BASE}/health`);
@@ -10,6 +38,17 @@ export async function checkBackend() {
   if (!response.ok) {
     throw new Error("Backend is not available");
   }
+}
+
+export async function fetchCurrentUser() {
+  const headers = await getAuthHeaders();
+  const response = await fetch(`${API_BASE}/api/auth/me`, { headers });
+  handleUnauthorized(response);
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Auth check failed: ${response.status} ${text}`);
+  }
+  return response.json();
 }
 
 export async function resolveApproval(
@@ -33,16 +72,20 @@ export async function resolveApproval(
     payload.edited_plan = editedPlan;
   }
 
+  const headers = await getAuthHeaders({
+    "Content-Type": "application/json",
+  });
+
   const response = await fetch(
     `${API_BASE}/api/agent/${runId}/approval`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify(payload),
     }
   );
+
+  handleUnauthorized(response);
 
   if (!response.ok) {
     const text = await response.text();
@@ -57,17 +100,21 @@ export async function streamAgent(
   onEvent,
   onComplete
 ) {
+  const headers = await getAuthHeaders({
+    "Content-Type": "application/json",
+    Accept: "text/event-stream",
+  });
+
   const response = await fetch(
     `${API_BASE}/api/agent/run/stream`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
+      headers,
       body: JSON.stringify(request),
     }
   );
+
+  handleUnauthorized(response);
 
   if (!response.ok) {
     const text = await response.text();
@@ -163,9 +210,12 @@ export async function fetchSessionMemory(
   sessionId
 ) {
   try {
+    const headers = await getAuthHeaders();
     const response = await fetch(
-      `${API_BASE}/api/agent/session/${sessionId}/memory`
+      `${API_BASE}/api/agent/session/${sessionId}/memory`,
+      { headers }
     );
+    handleUnauthorized(response);
     if (!response.ok) {
       return null;
     }

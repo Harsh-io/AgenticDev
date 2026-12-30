@@ -98,6 +98,25 @@ LANGSMITH_VERBOSE = _parse_bool_env(
 
 
 # ============================================================
+# SUPABASE (Authentication & JWT Verification)
+# ============================================================
+
+SUPABASE_URL = _first_env("SUPABASE_URL", "VITE_SUPABASE_URL").rstrip("/")
+SUPABASE_JWT_AUDIENCE = os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated").strip() or "authenticated"
+SUPABASE_JWT_ISSUER = (
+    os.getenv("SUPABASE_JWT_ISSUER", "").strip().rstrip("/")
+    or (f"{SUPABASE_URL}/auth/v1" if SUPABASE_URL else "")
+)
+SUPABASE_JWKS_URL = (
+    os.getenv("SUPABASE_JWKS_URL", "").strip()
+    or (f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json" if SUPABASE_URL else "")
+)
+# Optional legacy HS256 secret (only needed if a project uses symmetric HS256 instead of JWKS).
+# Never expose this value to the frontend.
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "").strip()
+
+
+# ============================================================
 # FRONTEND
 # ============================================================
 

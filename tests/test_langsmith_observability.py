@@ -179,10 +179,19 @@ def test_observability_endpoints():
     assert "enabled" in status_data
     assert "api_key" not in status_data
 
-    with patch("observability.langsmith.get_langsmith_client", return_value=None):
-        fb_resp = client.post(
-            "/api/observability/feedback",
-            json={"run_id": "run_test", "key": "user_rating", "score": 1.0, "comment": "nice"},
-        )
-        assert fb_resp.status_code == 200
-        assert fb_resp.json()["logged"] is False
+    from auth.security import AuthenticatedUser, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id="test-user-1",
+        email="tester@example.com",
+    )
+    try:
+        with patch("observability.langsmith.get_langsmith_client", return_value=None):
+            fb_resp = client.post(
+                "/api/observability/feedback",
+                json={"run_id": "run_test", "key": "user_rating", "score": 1.0, "comment": "nice"},
+            )
+            assert fb_resp.status_code == 200
+            assert fb_resp.json()["logged"] is False
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

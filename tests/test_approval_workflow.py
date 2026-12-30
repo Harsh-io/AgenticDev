@@ -39,6 +39,8 @@ def test_approval_lifecycle():
 
 
 def test_approval_endpoint_with_edited_plan():
+    from auth.security import AuthenticatedUser, get_current_user
+
     client = TestClient(app)
     run_id = "test-run-edited-api"
     create_approval(
@@ -47,38 +49,45 @@ def test_approval_endpoint_with_edited_plan():
         message="Review plan",
     )
 
-    # Empty edited_plan when approving is rejected with 400
-    bad_res = client.post(
-        f"/api/agent/{run_id}/approval",
-        json={
-            "run_id": run_id,
-            "approval_type": PLAN_APPROVAL,
-            "approved": True,
-            "edited_plan": "   ",
-        },
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id="test-user-1",
+        email="tester@example.com",
     )
-    assert bad_res.status_code == 400
+    try:
+        # Empty edited_plan when approving is rejected with 400
+        bad_res = client.post(
+            f"/api/agent/{run_id}/approval",
+            json={
+                "run_id": run_id,
+                "approval_type": PLAN_APPROVAL,
+                "approved": True,
+                "edited_plan": "   ",
+            },
+        )
+        assert bad_res.status_code == 400
 
-    # Valid edited_plan succeeds and is persisted
-    edited_text = "GOAL: Build dark-mode counter\nFILES TO CREATE:\n- index.html\n- style.css"
-    res = client.post(
-        f"/api/agent/{run_id}/approval",
-        json={
-            "run_id": run_id,
-            "approval_type": PLAN_APPROVAL,
-            "approved": True,
-            "approved_by": "user",
-            "reason": "Updated plan before build",
-            "edited_plan": edited_text,
-        },
-    )
-    assert res.status_code == 200
-    body = res.json()
-    assert body["success"] is True
-    assert body["plan_edited"] is True
+        # Valid edited_plan succeeds and is persisted
+        edited_text = "GOAL: Build dark-mode counter\nFILES TO CREATE:\n- index.html\n- style.css"
+        res = client.post(
+            f"/api/agent/{run_id}/approval",
+            json={
+                "run_id": run_id,
+                "approval_type": PLAN_APPROVAL,
+                "approved": True,
+                "approved_by": "user",
+                "reason": "Updated plan before build",
+                "edited_plan": edited_text,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["plan_edited"] is True
 
-    stored = approval_to_dict(get_approval(run_id, PLAN_APPROVAL))
-    assert stored["edited_plan"] == edited_text
+        stored = approval_to_dict(get_approval(run_id, PLAN_APPROVAL))
+        assert stored["edited_plan"] == edited_text
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_plan_approval_node_propagates_edited_plan_on_approve_and_reject():
@@ -155,6 +164,7 @@ def test_plan_approval_node_propagates_edited_plan_on_approve_and_reject():
 
 def test_approval_endpoint_rethink_and_graph_retry_loop():
     from unittest.mock import patch
+    from auth.security import AuthenticatedUser, get_current_user
     from langgraph_app.workflow.graph import build_graph
 
     client = TestClient(app)
@@ -165,19 +175,26 @@ def test_approval_endpoint_rethink_and_graph_retry_loop():
         message="Review plan",
     )
 
-    res = client.post(
-        f"/api/agent/{run_id}/approval",
-        json={
-            "run_id": run_id,
-            "approval_type": PLAN_APPROVAL,
-            "approved": False,
-            "rethink": True,
-            "reason": "Add dark mode and responsive layout",
-        },
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id="test-user-1",
+        email="tester@example.com",
     )
-    assert res.status_code == 200
-    assert res.json()["rethink"] is True
-    assert get_approval(run_id, PLAN_APPROVAL).status == "rethink"
+    try:
+        res = client.post(
+            f"/api/agent/{run_id}/approval",
+            json={
+                "run_id": run_id,
+                "approval_type": PLAN_APPROVAL,
+                "approved": False,
+                "rethink": True,
+                "reason": "Add dark mode and responsive layout",
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["rethink"] is True
+        assert get_approval(run_id, PLAN_APPROVAL).status == "rethink"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
     async def _run_graph_loop():
         queue: asyncio.Queue = asyncio.Queue()

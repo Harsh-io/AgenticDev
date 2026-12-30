@@ -10,10 +10,16 @@ _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from auth.security import (
+    AuthenticatedUser,
+    get_current_user,
+    register_run_owner,
+    require_run_owner,
+)
 from config import FRONTEND_ORIGIN
 
 from models import (
@@ -225,6 +231,23 @@ async def health():
 
 
 # ============================================================
+# AUTHENTICATION
+# ============================================================
+
+@app.get("/api/auth/me")
+async def get_auth_me(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Return the verified Supabase user profile for the current JWT."""
+    return {
+        "id": current_user.id,
+        "email": current_user.email,
+        "role": current_user.role,
+        "user_metadata": current_user.user_metadata,
+    }
+
+
+# ============================================================
 # OBSERVABILITY (LANGSMITH)
 # ============================================================
 
@@ -239,10 +262,12 @@ async def observability_status():
 @app.post("/api/observability/feedback")
 async def submit_observability_feedback(
     request: FeedbackRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
     Logs debugging or evaluation feedback for a LangSmith trace.
     """
+    require_run_owner(request.run_id, current_user)
     result = log_feedback(
         request.run_id,
         key=request.key,
@@ -260,14 +285,17 @@ async def submit_observability_feedback(
 @app.post("/api/agent/run/stream")
 async def run_agent_stream(
     request: AgentRunRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     run_id = f"run_{uuid4().hex[:12]}"
+    register_run_owner(run_id, current_user.id)
 
     logger.info("=" * 70)
 
     logger.info(
-        "LANGGRAPH RUN START | run_id=%s",
+        "LANGGRAPH RUN START | run_id=%s | user_id=%s",
         run_id,
+        current_user.id,
     )
 
     logger.info(
@@ -378,9 +406,11 @@ async def run_agent_stream(
 )
 async def run_agent(
     request: AgentRunRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
 
     run_id = f"run_{uuid4().hex[:12]}"
+    register_run_owner(run_id, current_user.id)
 
     events: list[AgentEvent] = []
     final_project = None
@@ -479,7 +509,9 @@ async def run_agent(
 async def get_agent_approval(
     run_id: str,
     approval_type: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
+    require_run_owner(run_id, current_user)
 
     approval = get_approval(
         run_id=run_id,
@@ -514,12 +546,15 @@ async def get_agent_approval(
 async def submit_approval(
     run_id: str,
     request: ApprovalResponse,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
+    require_run_owner(run_id, current_user)
 
     logger.info(
-        "APPROVAL REQUEST | run_id=%s | "
+        "APPROVAL REQUEST | run_id=%s | user_id=%s | "
         "type=%s | approved=%s",
         run_id,
+        current_user.id,
         request.approval_type,
         request.approved,
     )
@@ -609,8 +644,10 @@ async def submit_approval(
 @app.get("/api/agent/session/{session_id}/memory")
 async def get_session_memory_route(
     session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
     Returns the LangGraph session memory & event history.
     """
+    require_run_owner(session_id, current_user)
     return await get_session_memory(session_id)
