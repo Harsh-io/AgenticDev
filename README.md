@@ -1,119 +1,209 @@
 # AgenticDev
 
-AgenticDev is a web-based AI coding agent that turns natural-language
-development requests into project files. It analyzes the supplied workspace,
-creates an implementation plan, waits for optional human approval, generates
-code, validates the result, reviews the changes, and presents the generated
-project for preview.
+AgenticDev is a web-based AI coding agent that turns natural-language development requests into complete, previewable projects. It analyzes your prompt and optional project snapshot, drafts an implementation plan, pauses for human review (approve, edit, re-think, or reject), generates code, validates the output statically, reviews quality, and streams everything live to an interactive browser workspace.
 
-## Highlights
+---
 
-- Natural-language coding requests with optional project/file context
-- Multi-agent workflow powered by LangGraph
-- Planner, Coder, Validator, and Reviewer agents
-- Human approval gate before code generation
-- Configurable Gemini model inference (Gemini 3.8 Flash by default)
-- FastAPI REST endpoints and Server-Sent Events (SSE) streaming
-- Session event history for each agent run
-- React + Vite JavaScript frontend
-- Monaco-based file editing and project file explorer
-- Browser-side project execution and live preview through WebContainers
-- Downloadable generated project files
+## Table of Contents
 
-## Architecture
+- [Key Features](#key-features)
+- [System Architecture](#system-architecture)
+- [Agentic Workflow](#agentic-workflow)
+- [Real-Time Request Flow](#real-time-request-flow)
+- [Tech Stack](#tech-stack)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [API Reference](#api-reference)
+- [Project Structure](#project-structure)
+- [Testing & Verification](#testing--verification)
 
-```text
-React + Vite frontend
-        |
-        | REST + Server-Sent Events
-        v
-FastAPI backend
-        |
-        v
-LangGraph workflow
-        |
-        +--> Planner
-        |      |
-        |      +--> Understand the request and project context
-        |      +--> Produce an implementation plan
-        |      +--> Request human approval
-        |
-        +--> Coder
-        |      |
-        |      +--> Generate or modify project files
-        |      +--> Emit file-created events
-        |
-        +--> Validator
-        |      |
-        |      +--> Perform static project inspection
-        |      +--> Report errors and warnings
-        |
-        +--> Reviewer
-               |
-               +--> Review quality and requirement coverage
-               +--> Produce the final workflow summary
+---
+
+## Key Features
+
+- **Multi-Agent LangGraph Pipeline** — Dedicated **Planner**, **Coder**, **Validator**, and **Reviewer** agents coordinated via a stateful `StateGraph`.
+- **Human-in-the-Loop Approval Gate** — Pause before coding begins to **approve**, **edit the plan**, **request a re-think with feedback**, or **reject** the run.
+- **Off-Topic Guardrail** — The Planner detects non-coding/off-topic prompts and exits cleanly without generating unnecessary code.
+- **Real-Time SSE Streaming** — FastAPI streams agent progress, approval prompts, generated files, validation results, and final summaries over Server-Sent Events (SSE).
+- **Gemini Inference with Resilience** — Configured for `gemini-3.8-flash` by default with `gemini-3.5-flash-lite` fallback, configurable timeouts, and retries.
+- **Interactive Browser IDE** — React + Vite frontend with Monaco Editor, file explorer, agent activity timeline, console/changes view, and downloadable ZIP exports.
+- **In-Browser Execution** — Live project execution and preview powered by WebContainers (with fallback preview support).
+- **Optional LangSmith Observability** — Built-in tracing, status endpoint, and feedback logging when configured.
+
+---
+
+## System Architecture
+
+![AgenticDev System Architecture and Workflow](./docs/agenticdev-architecture.jpg)
+
+The FastAPI server bridges the asynchronous LangGraph execution to the browser using an `asyncio.Queue`. Every state transition, approval prompt, and generated file is emitted immediately as an SSE event and recorded in lightweight session memory.
+
+---
+
+## Agentic Workflow
+
+The workflow is defined in [graph.py](./backend/langgraph_app/workflow/graph.py) as a compiled LangGraph `StateGraph`:
+
+![AgenticDev Agent Workflow Architecture](./docs/workflow.png)
+
+### Step-by-Step Breakdown
+
+1. **Planner (`planner_node`)**
+   - Inspects the prompt and optional `ProjectSnapshot` (existing files, framework, entrypoint).
+   - Filters out off-topic requests and routes them to `off_topic_node`.
+   - Produces a structured implementation plan. If re-thinking, incorporates the previous plan, optional edits, and user feedback.
+2. **Plan Approval (`plan_approval_node`)**
+   - Extracts planned files to create/modify and emits an `approval_required` SSE event.
+   - Waits asynchronously (`asyncio.Event`) for one of three human decisions:
+     - **Approve** (optionally with an `edited_plan`): forwards the final plan to the **Coder**.
+     - **Re-think**: loops back to the **Planner** with feedback and increments the plan attempt counter.
+     - **Reject** (or error/timeout): halts cleanly via `rejected_node` without generating files.
+3. **Coder (`coder_node`)**
+   - Implements the approved plan and parses the structured file output.
+   - Emits a `file_created` SSE event for every generated file so the editor updates in real time.
+   - If the output is unparseable or an error occurs, generates a minimal fallback project so the run finishes explicitly.
+4. **Validator (`validator_node`)**
+   - Runs static inspection on generated files (paths, imports, configuration, entrypoints, and requirement coverage).
+   - Enforces strict status reporting:
+
+   | Status | `passed` | Meaning |
+   | --- | --- | --- |
+   | `PASSED` | `true` | All static checks succeeded |
+   | `FAILED` | `false` | Validation detected errors in the generated files |
+   | `SKIPPED` | `false` | Validation could not be executed |
+   | `ERROR` | `false` | Unexpected validator exception or invalid payload |
+
+5. **Reviewer (`reviewer_node`)**
+   - Evaluates the generated project against the original prompt, plan, and validation results, producing a final summary.
+6. **Completion (`end_node`)**
+   - Emits `run_completed` with `ready_for_preview: true`, the generated project files, validation payload, and review summary.
+
+---
+
+## Real-Time Request Flow
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant FE as React Frontend
+    participant API as FastAPI (SSE)
+    participant LG as LangGraph Workflow
+
+    User->>FE: Enter coding prompt
+    FE->>API: POST /api/agent/run/stream
+    API->>LG: Start graph in background task
+    LG-->>API: agent_started / status (Planner)
+    API-->>FE: SSE events (live activity)
+    LG-->>API: approval_required (plan + planned files)
+    API-->>FE: SSE approval prompt
+    Note over LG: Graph pauses on asyncio.Event
+    User->>FE: Approve / Edit / Re-think / Reject
+    FE->>API: POST /api/agent/{run_id}/approval
+    API->>LG: Resolve pending approval event
+    LG-->>API: file_created (Coder), validation, review
+    API-->>FE: SSE events (files appear in editor)
+    LG-->>API: run_completed (ready_for_preview: true)
+    API-->>FE: Final project snapshot
+    FE->>User: Live WebContainer preview & ZIP download
 ```
 
-The workflow is exposed through an asynchronous event queue. The FastAPI
-streaming endpoint converts workflow events into SSE messages so the frontend
-can show agent progress, approval requests, generated files, validation
-results, and completion status in real time.
+---
 
-## Technology stack
+## Tech Stack
 
-### Backend
+| Layer | Technologies |
+| --- | --- |
+| **Backend** | Python 3.12+, FastAPI, Uvicorn, Pydantic v2, PyYAML |
+| **Agent Orchestration** | LangChain, LangGraph, `langchain-google-genai` (Gemini) |
+| **Observability** | LangSmith (optional tracing & feedback) |
+| **Frontend** | React 18, Vite 6, JavaScript (ES Modules), Lucide React |
+| **IDE & Runtime** | Monaco Editor (`@monaco-editor/react`), WebContainers (`@webcontainer/api`), JSZip |
+| **Tooling** | `uv`, pytest, Ruff |
 
-- Python 3.12+
-- FastAPI and Uvicorn
-- LangChain and LangGraph
-- Pydantic models for request, project, approval, event, validation, and review
-  schemas
-- YAML and environment-based configuration
+---
 
-### Frontend
+## Quick Start
 
-- React 18
-- Vite
-- JavaScript
-- Monaco Editor
-- WebContainers
-- JSZip
-- Lucide React
+### Prerequisites
 
-## Workflow
+- **Python 3.12+** (with [`uv`](https://docs.astral.sh/uv/) recommended)
+- **Node.js 18+** and `npm`
+- A **Gemini API key** (`GEMINI_API_KEY`)
 
-1. The user submits a prompt and may include a project snapshot.
-2. The Planner creates an implementation plan and identifies relevant files.
-3. The workflow pauses for human plan approval.
-4. After approval, the Coder generates or modifies project files.
-5. The Validator statically checks paths, imports, configuration, entrypoints,
-   and requirement coverage.
-6. The Reviewer evaluates the generated result and returns a summary.
-7. The frontend displays the files and makes the project available for preview.
+### 1. Start the Backend
+use an activated virtual environment:
 
-If the coding response cannot be parsed or the Coder fails, the workflow
-creates a small fallback project so the run still produces an explicit result.
+```powershell
+& .\backend\.venv\Scripts\Activate.ps1
+uvicorn main:app --app-dir backend --reload --port 8000
+```
+### 3. Start the Frontend
 
-## API endpoints
+```powershell
+cd frontend
+npm run dev
+```
 
-The backend runs on `http://localhost:8000` by default.
+Open the URL printed by Vite (default: `http://localhost:5173`).
 
-| Method | Endpoint | Purpose |
+
+### 4. Production Build
+
+```powershell
+cd frontend
+npm run build
+npm run preview
+```
+
+---
+
+## Configuration
+
+Application defaults live in [config.yaml](./config.yaml) and can be overridden with environment variables. Never commit API keys or secrets.
+
+| Section | Key | Default | Description |
+| --- | --- | --- | --- |
+| `model` | `provider` | `gemini` | LLM inference provider |
+| `model` | `name` | `gemini-3.8-flash` | Primary model used by agents |
+| `model` | `fallback_name` | `gemini-3.5-flash-lite` | Fallback model for resilience |
+| `model` | `timeout_seconds` | `60` | Request timeout per LLM call |
+| `model` | `max_retries` | `3` | Retry attempts on transient failures |
+| `workflow` | `framework` | `langgraph` | Agent orchestration framework |
+| `workflow` | `require_plan_approval` | `true` | Pause after planning for human review |
+| `workflow` | `require_build_approval` | `false` | Optional build approval flag |
+| `workflow` | `approval_timeout_seconds` | `300` | Max wait time for human approval |
+| `observability` | `provider` | `langsmith` | Tracing provider |
+| `observability` | `enabled` | `true` | Enabled automatically only if an API key is present |
+| `observability` | `project` | `agenticdev` | LangSmith project name |
+| `frontend` | `origin` | `http://localhost:5173` | Allowed frontend origin for CORS |
+
+> Legacy `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT`, and `LANGCHAIN_ENDPOINT` variables are also supported automatically. When no LangSmith API key is set, tracing is safely disabled.
+
+---
+
+## API Reference
+
+Default base URL: `http://localhost:8000`
+
+| Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/health` | Check backend availability and configured agent framework |
-| `POST` | `/api/agent/run` | Run the workflow and return a non-streaming response |
-| `POST` | `/api/agent/run/stream` | Run the workflow and stream SSE events |
-| `GET` | `/api/agent/{run_id}/approval` | Read a pending approval |
-| `POST` | `/api/agent/{run_id}/approval` | Approve or reject a plan |
-| `GET` | `/api/agent/session/{session_id}/memory` | Read recent session events |
-| `GET` | `/api/observability/status` | Check LangSmith tracing configuration status |
-| `POST` | `/api/observability/feedback` | Submit evaluation/debug feedback for a LangSmith run |
+| `GET` | `/` | Root status check and link to `/docs` |
+| `GET` | `/health` | Backend health, framework, model provider, and observability status |
+| `POST` | `/api/agent/run` | Run the full workflow and return a non-streaming response |
+| `POST` | `/api/agent/run/stream` | Run the workflow and stream SSE events in real time |
+| `GET` | `/api/agent/{run_id}/approval` | Retrieve a pending approval request |
+| `POST` | `/api/agent/{run_id}/approval` | Approve, edit & approve, re-think, or reject a plan |
+| `GET` | `/api/agent/session/{session_id}/memory` | Retrieve recent session event history (last 15 events) |
+| `GET` | `/api/observability/status` | Check redacted LangSmith configuration status |
+| `POST` | `/api/observability/feedback` | Submit evaluation or debugging feedback for a LangSmith run |
 
-Example request:
+### Example: Start a Workflow Run
+
+`POST /api/agent/run/stream`
 
 ```json
 {
-  "prompt": "Create a modern task dashboard",
+  "prompt": "Create a modern task dashboard with filters and dark mode",
   "project": {
     "name": "my-project",
     "framework": "react",
@@ -123,118 +213,86 @@ Example request:
 }
 ```
 
-## Configuration
+### Example: Submit a Plan Decision
 
-Model and workflow defaults are defined in [config.yaml](./config.yaml).
-Environment variables are loaded by the backend configuration module and should
-be used for credentials and deployment-specific overrides. Never commit API
-keys or other secrets.
+`POST /api/agent/{run_id}/approval`
 
-The default model configuration includes:
-
-- Gemini as the sole inference provider (default: gemini-3.8-flash)
-- Configurable model and request timeout
-- A required plan-approval gate
-
-Set `GEMINI_API_KEY` in your `.env` file. You can optionally override the
-default model by setting `GEMINI_MODEL`.
-
-### LangSmith Observability (Optional)
-
-AgenticDev integrates with **LangSmith** for tracing, debugging, monitoring,
-and evaluation across the LangGraph workflow and all agents (Planner, Coder,
-Validator, Reviewer, and Gemini LLM calls):
-
-```env
-LANGSMITH_TRACING=true
-LANGSMITH_API_KEY=lsv2_...
-LANGSMITH_PROJECT=agenticdev
-LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+```json
+{
+  "run_id": "run_123456",
+  "approval_type": "plan_approval",
+  "approved": true,
+  "rethink": false,
+  "edited_plan": null,
+  "reason": null
+}
 ```
 
-Legacy `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT`, and
-`LANGCHAIN_ENDPOINT` environment variables are also supported automatically.
-Tracing is safely disabled when no API key is configured.
+- Set `"rethink": true` (and optional `"reason"`) to send the plan back to the **Planner** for revision.
+- Provide `"edited_plan"` with `"approved": true` to customize the plan before the **Coder** runs.
+- Set `"approved": false` and `"rethink": false` to stop the workflow.
 
-Set the frontend API URL when the backend is not running locally:
+---
 
-```env
-VITE_API_URL=http://localhost:8000
-```
-
-## Local development
-
-### Backend
-
-Activate the Python environment and start FastAPI using `--app-dir backend`:
-
-```powershell
-& .\backend\.venv\Scripts\Activate.ps1
-uvicorn main:app --app-dir backend --reload --port 8000
-```
-
-Or from the `backend/` directory:
-
-```powershell
-cd backend
-uvicorn main:app --reload --port 8000
-```
-
-If `uv` is not available, install the packages from
-[requirements.txt](./requirements.txt) into an equivalent Python environment.
-
-### Frontend
-
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-
-Open the Vite URL shown in the terminal, usually
-`http://localhost:5173`. The frontend uses the backend URL from
-`VITE_API_URL`, falling back to `http://localhost:8000`.
-
-### Production build
-
-```powershell
-cd frontend
-npm run build
-npm run preview
-```
-
-## Project structure
+## Project Structure
 
 ```text
-backend/
-  main.py                         FastAPI application and API routes
-  models.py                       Pydantic request/response models
-  langgraph_app/
-    agents/                       Planner, Coder, Validator, Reviewer, and LLM setup
-    workflow/                     LangGraph graph, runner, and session context
-  adk_app/workflow/               Shared approval and file-event utilities
-frontend/
-  src/
-    components/                   Editor, activity, preview, and workspace UI
-    services/api.js                REST, SSE, approval, and memory clients
-    runtime/                      WebContainer project runtime
-config.yaml                       Model and workflow defaults
-requirements.txt                  Python dependency list
-pyproject.toml                    Python project metadata and uv configuration
+AgenticDev/
+├── backend/
+│   ├── main.py                      # FastAPI app, middleware, CORS, REST & SSE routes
+│   ├── config.py                    # YAML + environment variable loader
+│   ├── models.py                    # Pydantic request/response/event schemas
+│   ├── langgraph_app/
+│   │   ├── agents/
+│   │   │   ├── planner.py           # Context analysis, off-topic filter & planning
+│   │   │   ├── coder.py             # Code & file generation
+│   │   │   ├── validator.py         # Static validation & coverage checks
+│   │   │   ├── reviewer.py          # Quality review & summary
+│   │   │   └── llm.py               # Gemini client setup & error formatting
+│   │   └── workflow/
+│   │       ├── graph.py             # LangGraph StateGraph nodes & conditional edges
+│   │       ├── runner.py            # Async SSE event bridge & session memory
+│   │       ├── session_memory.py    # Session state helpers
+│   │       └── task_context.py      # Task context utilities
+│   ├── adk_app/workflow/
+│   │   ├── approval.py              # Async human approval primitives
+│   │   └── file_events.py           # Structured coding output parser
+│   └── observability/
+│       ├── langsmith.py             # LangSmith tracing & feedback integration
+│       └── evaluation.py            # Evaluation helpers
+├── frontend/
+│   └── src/
+│       ├── components/              # Chat, Agent panel, Editor, Explorer, Preview UI
+│       ├── runtime/                 # WebContainer execution & preview fallback
+│       └── services/api.js          # REST, SSE, approval & memory API client
+├── docs/
+│   ├── agenticdev-architecture.jpg  # System architecture & stack infographic
+│   └── workflow.png                 # Detailed LangGraph agent workflow diagram
+├── tests/                           # Backend unit & workflow tests
+├── config.yaml                      # Default model, workflow & observability config
+├── pyproject.toml                   # Python metadata, dependencies & uv config
+└── requirements.txt                 # Pip-compatible dependency list
 ```
 
-## Validation
+---
 
-Run the backend test suite with:
+## Testing & Verification
+
+Run the backend test suite:
 
 ```powershell
 uv run pytest
 ```
 
-Build the frontend to verify the production bundle:
+Lint backend code with Ruff:
+
+```powershell
+uv run ruff check backend tests
+```
+
+Verify the frontend production build:
 
 ```powershell
 cd frontend
 npm run build
 ```
-
