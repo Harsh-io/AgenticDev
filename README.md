@@ -24,7 +24,10 @@ AgenticDev is a web-based AI coding agent that turns natural-language developmen
 - **Multi-Agent LangGraph Pipeline** — Dedicated **Planner**, **Coder**, **Validator**, and **Reviewer** agents coordinated via a stateful `StateGraph`.
 - **Human-in-the-Loop Approval Gate** — Pause before coding begins to **approve**, **edit the plan**, **request a re-think with feedback**, or **reject** the run.
 - **Off-Topic Guardrail** — The Planner detects non-coding/off-topic prompts and exits cleanly without generating unnecessary code.
-- **Real-Time SSE Streaming** — FastAPI streams agent progress, approval prompts, generated files (incrementally via LangChain `astream()` as each file object completes), validation results, and final summaries over Server-Sent Events (SSE).
+- **Real-Time SSE Streaming & Replay** — FastAPI streams agent progress, approval prompts, generated files (incrementally via LangChain `astream()` or parallel file workers), validation results, and final summaries over SSE, with `GET /api/agent/{run_id}/events?after=N` replay on page refresh.
+- **Dynamic Parallel Coder & LiteLLM Gateway** — Spawns 1 worker per planned file (`asyncio.gather()` + semaphore) routed through a unified LiteLLM gateway with **Smart Routing** (`gemini-3.5-flash-lite` for simple files, `gemini-3.8-flash` for logic), **Least-Busy Load Balancing**, and **In-Memory TTL Caching**.
+- **Guardrails & Per-User Rate Limiting** — Blocks prompt injection and secret exfiltration before LLM calls, redacts output secrets, and enforces per-user sliding-window rate limits (`429` + `Retry-After`).
+- **Supabase Auth, Persistent Storage & Durable State** — Email/password + Google OAuth, FastAPI JWKS JWT verification, normalized `project_files` + `run_history` tables with RLS, and optional durable runtime state (`workflow_runs`, `workflow_approvals`, `workflow_events`, `github_connections`).
 - **Automated Fix Loop** — Bounded auto-fix retries (`validator` / `reviewer` → `coder`, max 2 retries) with full file contents passed to the Reviewer and static checks across `.py`, `.js`, `.ts`, `.tsx`, `.jsx`, `.json`, `.css`, `.html`, and `.yaml`.
 - **Gemini Inference with Resilience** — Configured for `gemini-3.8-flash` by default with `gemini-3.5-flash-lite` fallback, configurable timeouts, and retries.
 - **Interactive Browser IDE** — React + Vite frontend with Monaco Editor, file explorer, agent activity timeline, console/changes view, and downloadable ZIP exports.
@@ -176,6 +179,8 @@ Application defaults live in [config.yaml](./config.yaml) and can be overridden 
 | `workflow` | `require_build_approval` | `false` | Optional build approval flag |
 | `workflow` | `approval_timeout_seconds` | `300` | Max wait time for human approval (env: `APPROVAL_TIMEOUT_SECONDS`) |
 | `memory` *(env)* | `APPROVAL_TTL_SECONDS` / `SESSION_TTL_SECONDS` | `900` / `1800` | TTL for evicting resolved approvals, finished sessions, and run ownership entries |
+| `rate_limit` *(env)* | `AGENT_RATE_LIMIT_MAX_REQUESTS` / `WINDOW_SECONDS` | `10` / `60` | Per-user sliding-window rate limit for AI runs and GitHub imports |
+| `durable` *(env)* | `SUPABASE_SERVICE_ROLE_KEY` | *(unset)* | Optional backend-only key enabling durable DB state & SSE event replay |
 | `observability` | `provider` | `langsmith` | Tracing provider |
 | `observability` | `enabled` | `true` | Enabled automatically only if an API key is present |
 | `observability` | `project` | `agenticdev` | LangSmith project name |
@@ -193,11 +198,14 @@ Default base URL: `http://localhost:8000`
 | --- | --- | --- |
 | `GET` | `/` | Root status check and link to `/docs` |
 | `GET` | `/health` | Backend health, framework, model provider, and observability status |
+| `GET` | `/api/auth/me` | Return verified Supabase user profile for the current JWT |
 | `POST` | `/api/agent/run` | Run the full workflow and return a non-streaming response |
 | `POST` | `/api/agent/run/stream` | Run the workflow and stream SSE events in real time |
+| `GET` | `/api/agent/{run_id}/events` | Replay missed SSE events (`?after=N`) and pending approval state |
 | `GET` | `/api/agent/{run_id}/approval` | Retrieve a pending approval request |
 | `POST` | `/api/agent/{run_id}/approval` | Approve, edit & approve, re-think, or reject a plan |
 | `GET` | `/api/agent/session/{session_id}/memory` | Retrieve recent session event history (last 15 events) |
+| `POST` | `/api/projects/import/github` | Import a public or private GitHub repository into the workspace |
 | `GET` | `/api/observability/status` | Check redacted LangSmith configuration status |
 | `POST` | `/api/observability/feedback` | Submit evaluation or debugging feedback for a LangSmith run |
 
@@ -246,13 +254,18 @@ AgenticDev/
 │   ├── main.py                      # FastAPI app, middleware, CORS, REST & SSE routes
 │   ├── config.py                    # YAML + environment variable loader
 │   ├── models.py                    # Pydantic request/response/event schemas
+│   ├── rate_limit.py                # Per-user sliding-window rate limiter
+│   ├── runtime_state.py             # Optional Supabase durable state & event replay
+│   ├── Dockerfile                   # Python 3.12 + Node.js 20 + tsc + eslint image
 │   ├── langgraph_app/
 │   │   ├── agents/
 │   │   │   ├── planner.py           # Context analysis, off-topic filter & planning
-│   │   │   ├── coder.py             # Code & file generation
-│   │   │   ├── validator.py         # Static validation & coverage checks
-│   │   │   ├── reviewer.py          # Quality review & summary
-│   │   │   └── llm.py               # Gemini client setup & error formatting
+│   │   │   ├── coder.py             # Parallel & streaming code generation
+│   │   │   ├── validator.py         # Static validation (.py/.js/.ts/.tsx/.jsx)
+│   │   │   ├── reviewer.py          # Full-file quality review & summary
+│   │   │   ├── gateway.py           # LiteLLM unified gateway, routing, LB & cache
+│   │   │   ├── guardrails.py        # Prompt-injection blocking & secret redaction
+│   │   │   └── llm.py               # Gemini client setup, streaming & retries
 │   │   └── workflow/
 │   │       ├── graph.py             # LangGraph StateGraph nodes & conditional edges
 │   │       ├── runner.py            # Async SSE event bridge & session memory
@@ -268,7 +281,8 @@ AgenticDev/
 │   └── src/
 │       ├── components/              # Chat, Agent panel, Editor, Explorer, Preview UI
 │       ├── runtime/                 # WebContainer execution & preview fallback
-│       └── services/api.js          # REST, SSE, approval & memory API client
+│       └── services/                # REST, SSE, Supabase storage & project import
+├── supabase/migrations/             # PostgreSQL schema migrations (project_files, runtime_state)
 ├── docs/
 │   ├── agenticdev-architecture.jpg  # System architecture & stack infographic
 │   └── workflow.jpg                 # Detailed LangGraph agent workflow diagram
