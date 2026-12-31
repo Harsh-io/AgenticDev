@@ -192,39 +192,78 @@ async def handle_github_callback(
             "updated_at": time.time(),
         }
 
+    try:
+        from runtime_state import upsert_github_connection_db
+
+        upsert_github_connection_db(
+            user_id,
+            access_token=access_token,
+            login=profile.get("login") or "github-user",
+            avatar_url=profile.get("avatar_url") or "",
+        )
+    except Exception:
+        pass
+
     logger.info("GITHUB CONNECTED | user_id=%s | login=%s", user_id, profile.get("login"))
     return f"{return_to}/?github_connected=1"
 
 
-def get_github_token(user_id: str) -> str | None:
+def _hydrate_github_connection(user_id: str) -> dict[str, Any] | None:
     _cleanup_expired()
     with _lock:
         entry = _github_connections.get(user_id)
-        return entry["token"] if entry else None
+        if entry:
+            return entry
+    try:
+        from runtime_state import get_github_connection_db
+
+        row = get_github_connection_db(user_id)
+        if row and row.get("access_token"):
+            hydrated = {
+                "token": row["access_token"],
+                "login": row.get("login") or "github-user",
+                "avatar_url": row.get("avatar_url") or "",
+                "updated_at": time.time(),
+            }
+            with _lock:
+                _github_connections[user_id] = hydrated
+            return hydrated
+    except Exception:
+        pass
+    return None
+
+
+def get_github_token(user_id: str) -> str | None:
+    entry = _hydrate_github_connection(user_id)
+    return entry["token"] if entry else None
 
 
 def get_github_connection_status(user_id: str) -> dict[str, Any]:
-    _cleanup_expired()
-    with _lock:
-        entry = _github_connections.get(user_id)
-        if not entry:
-            return {
-                "configured": is_github_oauth_configured(),
-                "connected": False,
-                "login": None,
-                "avatar_url": None,
-            }
+    entry = _hydrate_github_connection(user_id)
+    if not entry:
         return {
             "configured": is_github_oauth_configured(),
-            "connected": True,
-            "login": entry["login"],
-            "avatar_url": entry["avatar_url"],
+            "connected": False,
+            "login": None,
+            "avatar_url": None,
         }
+    return {
+        "configured": is_github_oauth_configured(),
+        "connected": True,
+        "login": entry["login"],
+        "avatar_url": entry["avatar_url"],
+    }
 
 
 def disconnect_github(user_id: str) -> None:
     with _lock:
         _github_connections.pop(user_id, None)
+    try:
+        from runtime_state import delete_github_connection_db
+
+        delete_github_connection_db(user_id)
+    except Exception:
+        pass
 
 
 async def list_user_github_repos(user_id: str) -> list[dict[str, Any]]:

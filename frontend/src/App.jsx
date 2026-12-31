@@ -18,6 +18,7 @@ import { runProject } from "./runtime/webcontainer";
 import { useAuth } from "./context/AuthContext";
 import {
   checkBackend,
+  fetchRunEvents,
   fetchSessionMemory,
   resolveApproval,
   setUnauthorizedHandler,
@@ -759,6 +760,78 @@ export default function App() {
     });
     return () => setUnauthorizedHandler(null);
   }, [handleSessionExpired]);
+
+
+  // Reconnect & replay missed events if the page refreshed mid-run.
+  useEffect(() => {
+    if (!user?.id) return;
+    const ACTIVE_RUN_KEY = "agenticdev_active_run";
+    const savedRaw = sessionStorage.getItem(ACTIVE_RUN_KEY);
+    if (!savedRaw) return;
+
+    let saved = null;
+    try {
+      saved = JSON.parse(savedRaw);
+    } catch {
+      sessionStorage.removeItem(ACTIVE_RUN_KEY);
+      return;
+    }
+    if (!saved?.runId) {
+      sessionStorage.removeItem(ACTIVE_RUN_KEY);
+      return;
+    }
+
+    let cancelled = false;
+    const resume = async () => {
+      const replay = await fetchRunEvents(saved.runId, saved.lastSeq || 0);
+      if (cancelled || !replay) return;
+
+      const replayedEvents = Array.isArray(replay.events) ? replay.events : [];
+      if (replayedEvents.length > 0) {
+        setRunId(saved.runId);
+        let maxSeq = saved.lastSeq || 0;
+        let sawCompleted = false;
+        let restoredApproval = null;
+
+        const payloads = [];
+        for (const item of replayedEvents) {
+          if (item.id && item.id > maxSeq) maxSeq = item.id;
+          const p = item.payload || {};
+          payloads.push(p);
+          if (p.type === "approval_required") {
+            restoredApproval = p;
+          }
+          if (p.type === "run_completed") {
+            sawCompleted = true;
+          }
+        }
+
+        setEvents((cur) => [...cur, ...payloads]);
+
+        if (sawCompleted) {
+          sessionStorage.removeItem(ACTIVE_RUN_KEY);
+          setRunning(false);
+          setApproval(null);
+        } else {
+          sessionStorage.setItem(
+            ACTIVE_RUN_KEY,
+            JSON.stringify({ runId: saved.runId, lastSeq: maxSeq })
+          );
+          if (replay.pending_approval && restoredApproval) {
+            setApproval(restoredApproval);
+            setViewMode("workspace");
+          }
+        }
+      } else if (!replay.pending_approval) {
+        sessionStorage.removeItem(ACTIVE_RUN_KEY);
+      }
+    };
+
+    void resume();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
 
   useEffect(() => {
@@ -1755,6 +1828,19 @@ body {
                 event.data.run_id
               );
               setRunId(currentRunId);
+              if (event.type !== "run_completed") {
+                try {
+                  sessionStorage.setItem(
+                    "agenticdev_active_run",
+                    JSON.stringify({
+                      runId: currentRunId,
+                      lastSeq: Number(event.seq || 0),
+                    })
+                  );
+                } catch {
+                  // ignore storage quota errors
+                }
+              }
               void fetchSessionMemory(currentRunId).then((mem) => {
                 if (mem) setSessionMemory(mem);
               });
@@ -1999,6 +2085,7 @@ body {
               "run_completed"
             ) {
               runCompletedSeen = true;
+              sessionStorage.removeItem("agenticdev_active_run");
 
               setWorkflowStatus(
                 "ready"

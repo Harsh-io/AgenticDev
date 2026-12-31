@@ -1,24 +1,12 @@
 /**
  * Pure Supabase PostgreSQL storage service factory.
  *
- * Strictly matches the existing database schema:
- *
- * projects:
- *   - id            uuid (PK, default gen_random_uuid())
- *   - user_id       uuid (NOT NULL)
- *   - project_name  text (NOT NULL)
- *   - project_code  text (nullable)  -> JSON-serialized array of { path, content }
- *   - created_at    timestamptz (default now())
- *   - updated_at    timestamptz (default now())
- *
- * run_history:
- *   - id            uuid (PK, default gen_random_uuid())
- *   - project_id    uuid (NOT NULL)
- *   - user_id       uuid (NOT NULL)
- *   - status        text (NOT NULL)
- *   - output        text (nullable)
- *   - error_message text (nullable)
- *   - created_at    timestamptz (default now())
+ * Supports:
+ * - Normalized `project_files` table (id, project_id, user_id, path, content, updated_at)
+ *   for per-file persistence.
+ * - Automatic backward-compatible fallback to `projects.project_code` if
+ *   `project_files` has not been migrated yet.
+ * - `run_history` table (id, project_id, user_id, status, output, error_message, created_at).
  */
 
 export function serializeProjectFiles(files) {
@@ -50,13 +38,34 @@ export function deserializeProjectFiles(projectCode) {
   return [];
 }
 
-function normalizeProject(row) {
+function normalizeFileList(files) {
+  if (!Array.isArray(files)) return [];
+  return files
+    .filter((f) => f && typeof f.path === "string" && f.path.trim())
+    .map((f) => ({
+      path: f.path.trim(),
+      content: typeof f.content === "string" ? f.content : String(f.content ?? ""),
+    }));
+}
+
+function isMissingProjectFilesTable(error) {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "").toLowerCase();
+  return (
+    code === "PGRST205" ||
+    code === "42P01" ||
+    msg.includes("project_files") && (msg.includes("does not exist") || msg.includes("not found"))
+  );
+}
+
+function normalizeProject(row, normalizedFiles = null) {
   if (!row) return null;
   return {
     id: row.id,
     userId: row.user_id,
     name: row.project_name || "untitled-project",
-    files: deserializeProjectFiles(row.project_code),
+    files: normalizedFiles !== null ? normalizedFiles : deserializeProjectFiles(row.project_code),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -95,6 +104,64 @@ export function createStorageService(getClient) {
     return client;
   }
 
+  async function syncProjectFiles(client, { projectId, userId, files }) {
+    const cleanFiles = normalizeFileList(files);
+    const now = new Date().toISOString();
+
+    const existingRes = await client
+      .from("project_files")
+      .select("path")
+      .eq("project_id", projectId)
+      .eq("user_id", userId);
+
+    if (existingRes.error) {
+      if (isMissingProjectFilesTable(existingRes.error)) {
+        return false; // Fall back to projects.project_code
+      }
+      throw new Error(`Failed to sync project files: ${existingRes.error.message}`);
+    }
+
+    const nextPaths = new Set(cleanFiles.map((f) => f.path));
+    const removedPaths = (existingRes.data || [])
+      .map((r) => r.path)
+      .filter((p) => !nextPaths.has(p));
+
+    for (const stalePath of removedPaths) {
+      const { error: delErr } = await client
+        .from("project_files")
+        .delete()
+        .eq("project_id", projectId)
+        .eq("user_id", userId)
+        .eq("path", stalePath);
+      if (delErr) {
+        throw new Error(`Failed to remove stale file '${stalePath}': ${delErr.message}`);
+      }
+    }
+
+    if (cleanFiles.length > 0) {
+      const rows = cleanFiles.map((f) => ({
+        project_id: projectId,
+        user_id: userId,
+        path: f.path,
+        content: f.content,
+        updated_at: now,
+      }));
+
+      const { error: upsertErr } = await client
+        .from("project_files")
+        .upsert(rows, { onConflict: "project_id,path" });
+
+      if (upsertErr) {
+        if (isMissingProjectFilesTable(upsertErr)) {
+          return false;
+        }
+        throw new Error(`Failed to save project files: ${upsertErr.message}`);
+      }
+    }
+
+    return true;
+  }
+
   async function listProjects(userId) {
     const client = requireClient();
     let query = client
@@ -110,7 +177,43 @@ export function createStorageService(getClient) {
     if (error) {
       throw new Error(`Failed to load projects: ${error.message}`);
     }
-    return (data || []).map(normalizeProject).filter(Boolean);
+
+    const rows = data || [];
+    if (rows.length === 0) return [];
+
+    // Try loading normalized per-file rows in one query; gracefully fall back if table doesn't exist.
+    let filesByProject = null;
+    let pfQuery = client
+      .from("project_files")
+      .select("project_id, path, content")
+      .order("path", { ascending: true });
+
+    if (userId) {
+      pfQuery = pfQuery.eq("user_id", userId);
+    }
+
+    const pfRes = await pfQuery;
+    if (!pfRes.error && Array.isArray(pfRes.data)) {
+      filesByProject = new Map();
+      for (const f of pfRes.data) {
+        if (!filesByProject.has(f.project_id)) {
+          filesByProject.set(f.project_id, []);
+        }
+        filesByProject.get(f.project_id).push({ path: f.path, content: f.content });
+      }
+    } else if (pfRes.error && !isMissingProjectFilesTable(pfRes.error)) {
+      throw new Error(`Failed to load project files: ${pfRes.error.message}`);
+    }
+
+    return rows
+      .map((row) => {
+        const normalized = filesByProject?.get(row.id);
+        return normalizeProject(
+          row,
+          normalized && normalized.length > 0 ? normalized : null
+        );
+      })
+      .filter(Boolean);
   }
 
   async function createProject({ userId, name, files = [] }) {
@@ -120,6 +223,7 @@ export function createStorageService(getClient) {
     }
 
     const cleanName = (name || "my-web-app").trim() || "my-web-app";
+    const cleanFiles = normalizeFileList(files);
     const now = new Date().toISOString();
 
     const { data, error } = await client
@@ -127,7 +231,7 @@ export function createStorageService(getClient) {
       .insert({
         user_id: userId,
         project_name: cleanName,
-        project_code: serializeProjectFiles(files),
+        project_code: serializeProjectFiles(cleanFiles),
         created_at: now,
         updated_at: now,
       })
@@ -137,13 +241,31 @@ export function createStorageService(getClient) {
     if (error) {
       throw new Error(`Failed to create project: ${error.message}`);
     }
-    return normalizeProject(data);
+
+    await syncProjectFiles(client, {
+      projectId: data.id,
+      userId,
+      files: cleanFiles,
+    });
+
+    return normalizeProject(data, cleanFiles);
   }
 
   async function updateProject({ id, userId, name, files }) {
     const client = requireClient();
     if (!id) {
       throw new Error("Project id is required to update a project.");
+    }
+
+    const cleanFiles = files !== undefined ? normalizeFileList(files) : null;
+    let syncedToNormalized = false;
+
+    if (cleanFiles !== null && userId) {
+      syncedToNormalized = await syncProjectFiles(client, {
+        projectId: id,
+        userId,
+        files: cleanFiles,
+      });
     }
 
     const patch = {
@@ -153,8 +275,9 @@ export function createStorageService(getClient) {
     if (typeof name === "string" && name.trim()) {
       patch.project_name = name.trim();
     }
-    if (files !== undefined) {
-      patch.project_code = serializeProjectFiles(files);
+    if (cleanFiles !== null && !syncedToNormalized) {
+      // Keep legacy project_code updated when project_files table is absent
+      patch.project_code = serializeProjectFiles(cleanFiles);
     }
 
     let query = client.from("projects").update(patch).eq("id", id);
@@ -169,7 +292,7 @@ export function createStorageService(getClient) {
     if (error) {
       throw new Error(`Failed to save project: ${error.message}`);
     }
-    return normalizeProject(data);
+    return normalizeProject(data, cleanFiles);
   }
 
   async function deleteProject({ id, userId }) {
@@ -178,7 +301,16 @@ export function createStorageService(getClient) {
       throw new Error("Project id is required to delete a project.");
     }
 
-    // Delete dependent run_history rows first so deletion succeeds even without ON DELETE CASCADE.
+    // Delete dependent project_files (if table exists) and run_history rows first.
+    let pfQuery = client.from("project_files").delete().eq("project_id", id);
+    if (userId) {
+      pfQuery = pfQuery.eq("user_id", userId);
+    }
+    const { error: pfError } = await pfQuery;
+    if (pfError && !isMissingProjectFilesTable(pfError)) {
+      throw new Error(`Failed to delete project files: ${pfError.message}`);
+    }
+
     let runsQuery = client.from("run_history").delete().eq("project_id", id);
     if (userId) {
       runsQuery = runsQuery.eq("user_id", userId);

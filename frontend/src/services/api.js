@@ -317,3 +317,21 @@ export async function disconnectGithub() {
   }
   return response.json();
 }
+
+export async function fetchRunEvents(runId, afterId = 0) {
+  if (!runId) return null;
+  try {
+    const headers = await getAuthHeaders();
+    const params = new URLSearchParams({ after: String(Math.max(0, afterId || 0)) });
+    const response = await fetch(
+      `${API_BASE}/api/agent/${runId}/events?${params.toString()}`,
+      { headers }
+    );
+    handleUnauthorized(response);
+    if (!response.ok) return null;
+    return await response.json();
+  } catch (err) {
+    console.warn("Failed to replay run events:", err);
+    return null;
+  }
+}

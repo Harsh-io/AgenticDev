@@ -198,16 +198,33 @@ async def get_current_user(
 
 
 def register_run_owner(run_id: str, user_id: str) -> None:
-    """Record which authenticated user owns a workflow run."""
+    """Record which authenticated user owns a workflow run (memory + optional DB)."""
     with _run_owners_lock:
         _run_owners[run_id] = (user_id, time.time())
+    try:
+        from runtime_state import upsert_run
+
+        upsert_run(run_id, user_id, status="active")
+    except Exception:
+        pass
 
 
 def get_run_owner(run_id: str) -> str | None:
-    """Look up the owner user_id of a workflow run, if known."""
+    """Look up the owner user_id of a workflow run (memory first, then optional DB)."""
     with _run_owners_lock:
         entry = _run_owners.get(run_id)
-        return entry[0] if entry is not None else None
+        if entry is not None:
+            return entry[0]
+    try:
+        from runtime_state import get_run_owner_db
+
+        db_owner = get_run_owner_db(run_id)
+        if db_owner:
+            with _run_owners_lock:
+                _run_owners[run_id] = (db_owner, time.time())
+        return db_owner
+    except Exception:
+        return None
 
 
 def cleanup_expired_run_owners(ttl_seconds: int = 1800) -> int:

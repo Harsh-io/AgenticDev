@@ -157,6 +157,13 @@ def create_approval(
 
     _pending_approvals[key] = approval
 
+    try:
+        from runtime_state import upsert_approval_db
+
+        upsert_approval_db(approval_to_dict(approval) or {})
+    except Exception:
+        pass
+
     logger.info(
         "APPROVAL CREATED | run_id=%s | type=%s",
         run_id,
@@ -193,12 +200,40 @@ def get_approval(
 
     cleanup_expired_approvals()
 
-    return _pending_approvals.get(
+    local = _pending_approvals.get(
         make_key(
             run_id,
             approval_type,
         )
     )
+    if local is not None:
+        return local
+
+    try:
+        from runtime_state import get_approval_db
+
+        row = get_approval_db(run_id, approval_type)
+        if row:
+            restored = ApprovalRequest(
+                run_id=row["run_id"],
+                approval_type=row["approval_type"],
+                message=row.get("message") or "",
+                status=row.get("status") or "pending",
+                created_at=row.get("created_at") or "",
+                resolved_at=row.get("resolved_at"),
+                approved_by=row.get("approved_by"),
+                reason=row.get("reason"),
+                edited_plan=row.get("edited_plan"),
+                rethink=bool(row.get("rethink", False)),
+            )
+            if restored.status != "pending" and restored.event:
+                restored.event.set()
+            _pending_approvals[make_key(run_id, approval_type)] = restored
+            return restored
+    except Exception:
+        pass
+
+    return None
 
 
 # ============================================================
@@ -262,6 +297,13 @@ def resolve_approval(
 
         approval.event.set()
 
+    try:
+        from runtime_state import upsert_approval_db
+
+        upsert_approval_db(approval_to_dict(approval) or {})
+    except Exception:
+        pass
+
     logger.info(
         "APPROVAL RESOLVED | "
         "run_id=%s | type=%s | status=%s",
@@ -318,17 +360,49 @@ async def wait_for_approval(
         )
 
     try:
+        from runtime_state import get_approval_db, is_persistent_state_enabled
 
-        if timeout_seconds:
+        poll_db = is_persistent_state_enabled()
+    except Exception:
+        poll_db = False
+        get_approval_db = None  # type: ignore[assignment]
 
-            await asyncio.wait_for(
-                approval.event.wait(),
-                timeout=timeout_seconds,
-            )
-
+    try:
+        if not poll_db:
+            if timeout_seconds:
+                await asyncio.wait_for(
+                    approval.event.wait(),
+                    timeout=timeout_seconds,
+                )
+            else:
+                await approval.event.wait()
         else:
-
-            await approval.event.wait()
+            # Multi-worker safe wait: wakes immediately on local event OR within 1s
+            # when another worker resolves the approval in Supabase.
+            loop = asyncio.get_running_loop()
+            deadline = (loop.time() + timeout_seconds) if timeout_seconds else None
+            while approval.status == "pending":
+                wait_slice = 1.0
+                if deadline is not None:
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError()
+                    wait_slice = min(1.0, remaining)
+                try:
+                    await asyncio.wait_for(approval.event.wait(), timeout=wait_slice)
+                    break
+                except asyncio.TimeoutError:
+                    if get_approval_db is not None:
+                        row = get_approval_db(run_id, approval_type)
+                        if row and row.get("status") and row.get("status") != "pending":
+                            approval.status = row["status"]
+                            approval.approved_by = row.get("approved_by")
+                            approval.reason = row.get("reason")
+                            approval.edited_plan = row.get("edited_plan")
+                            approval.rethink = bool(row.get("rethink", False))
+                            approval.resolved_at = row.get("resolved_at")
+                            approval.event.set()
+                            break
 
     except asyncio.TimeoutError:
 
@@ -371,6 +445,12 @@ def delete_approval(
         key,
         None,
     )
+    try:
+        from runtime_state import delete_approval_db
+
+        delete_approval_db(run_id, approval_type)
+    except Exception:
+        pass
 
 
 # ============================================================

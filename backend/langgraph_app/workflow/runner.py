@@ -93,24 +93,85 @@ def cleanup_expired_sessions(ttl_seconds: int = SESSION_TTL_SECONDS) -> int:
     return len(expired_ids)
 
 
-def _record_session_event(session_id: str, event: dict) -> None:
+def _record_session_event(session_id: str, event: dict) -> int:
     cleanup_expired_sessions()
 
     if session_id not in _session_store:
         _session_store[session_id] = {
             "events": [],
+            "raw_events": [],
+            "next_seq": 1,
             "status": "active",
             "updated_at": time.time(),
         }
 
-    _session_store[session_id]["updated_at"] = time.time()
-    _session_store[session_id]["events"].append(
+    store = _session_store[session_id]
+    store["updated_at"] = time.time()
+    seq_id = int(store.get("next_seq", 1))
+    store["next_seq"] = seq_id + 1
+
+    store["events"].append(
         {
             "author": event.get("agent", "System"),
             "summary": event.get("message", "")[:150],
             "timestamp": event.get("timestamp", time.strftime("%H:%M:%S")),
         }
     )
+
+    db_id: int | None = None
+    try:
+        from runtime_state import append_event_db
+
+        db_id = append_event_db(
+            session_id,
+            str(event.get("type") or "agent_update"),
+            event,
+        )
+    except Exception:
+        pass
+
+    final_seq = db_id if db_id is not None else seq_id
+    event["seq"] = final_seq
+    store.setdefault("raw_events", []).append(
+        {
+            "id": final_seq,
+            "event_type": str(event.get("type") or "agent_update"),
+            "payload": dict(event),
+        }
+    )
+    return final_seq
+
+
+def get_run_events_after(run_id: str, after_id: int = 0) -> list[dict[str, Any]]:
+    """
+    Return persisted or in-memory SSE events for `run_id` with id > `after_id`.
+    Checks Supabase first (for multi-worker/restart recovery), then local memory.
+    """
+    try:
+        from runtime_state import is_persistent_state_enabled, list_events_after_db
+
+        if is_persistent_state_enabled():
+            rows = list_events_after_db(run_id, after_id=after_id)
+            if rows:
+                return [
+                    {
+                        "id": int(r["id"]),
+                        "event_type": r.get("event_type") or "agent_update",
+                        "payload": r.get("payload") or {},
+                    }
+                    for r in rows
+                ]
+    except Exception:
+        pass
+
+    store = _session_store.get(run_id)
+    if not store:
+        return []
+    return [
+        item
+        for item in store.get("raw_events", [])
+        if int(item.get("id") or 0) > after_id
+    ]
 
 
 async def get_session_memory(session_id: str) -> dict[str, Any]:
@@ -278,6 +339,13 @@ async def run_langgraph_workflow(
         if session_id in _session_store:
             _session_store[session_id]["status"] = final_status
             _session_store[session_id]["updated_at"] = time.time()
+
+        try:
+            from runtime_state import update_run_status
+
+            update_run_status(session_id, final_status)
+        except Exception:
+            pass
 
         cleanup_expired_sessions()
         cleanup_expired_approvals(ttl_seconds=APPROVAL_TTL_SECONDS)

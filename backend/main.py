@@ -33,6 +33,7 @@ from github_oauth import (
     handle_github_callback,
     list_user_github_repos,
 )
+from rate_limit import enforce_agent_rate_limit
 from config import (
     APPROVAL_TTL_SECONDS,
     FRONTEND_ORIGIN,
@@ -58,6 +59,7 @@ from observability.langsmith import (
 
 from langgraph_app.workflow.runner import (
     cleanup_expired_sessions,
+    get_run_events_after,
     run_adk_workflow,
     get_session_memory,
 )
@@ -239,6 +241,7 @@ async def http_exception_handler(
             "error": exc.detail,
             "status_code": exc.status_code,
         },
+        headers=exc.headers,
     )
 
 
@@ -372,7 +375,7 @@ class GitHubImportRequest(BaseModel):
 @app.post("/api/projects/import/github")
 async def import_github_project(
     request: GitHubImportRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(enforce_agent_rate_limit),
 ):
     """Import a public or private GitHub repository into the workspace."""
     token_to_use = request.token or get_github_token(current_user.id)
@@ -430,7 +433,7 @@ async def submit_observability_feedback(
 @app.post("/api/agent/run/stream")
 async def run_agent_stream(
     request: AgentRunRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(enforce_agent_rate_limit),
 ):
     run_id = f"run_{uuid4().hex[:12]}"
     register_run_owner(run_id, current_user.id)
@@ -551,7 +554,7 @@ async def run_agent_stream(
 )
 async def run_agent(
     request: AgentRunRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
+    current_user: AuthenticatedUser = Depends(enforce_agent_rate_limit),
 ):
 
     run_id = f"run_{uuid4().hex[:12]}"
@@ -785,6 +788,29 @@ async def submit_approval(
 # ============================================================
 # SESSION MEMORY ENDPOINT
 # ============================================================
+
+@app.get("/api/agent/{run_id}/events")
+async def replay_agent_events(
+    run_id: str,
+    after: int = 0,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Replay missed workflow events after sequence ID `after` (for reconnect/refresh)."""
+    require_run_owner(run_id, current_user)
+    events = get_run_events_after(run_id, after_id=after)
+    pending_approval = get_approval(run_id, "plan_approval")
+    approval_payload = (
+        approval_to_dict(pending_approval)
+        if pending_approval and pending_approval.status == "pending"
+        else None
+    )
+    return {
+        "run_id": run_id,
+        "after": after,
+        "events": events,
+        "pending_approval": approval_payload,
+    }
+
 
 @app.get("/api/agent/session/{session_id}/memory")
 async def get_session_memory_route(

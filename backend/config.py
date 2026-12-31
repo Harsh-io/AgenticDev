@@ -156,6 +156,11 @@ SUPABASE_JWKS_URL = (
 # Never expose this value to the frontend.
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "").strip()
 
+# Optional backend-only service-role key for durable runtime state
+# (workflow_runs, workflow_approvals, workflow_events, github_connections).
+# NEVER expose this key to the frontend.
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+
 
 # ============================================================
 # WORKFLOW & MEMORY TTL
@@ -167,6 +172,10 @@ APPROVAL_TIMEOUT_SECONDS = _parse_int_env(
 )
 APPROVAL_TTL_SECONDS = _parse_int_env("APPROVAL_TTL_SECONDS", 900)
 SESSION_TTL_SECONDS = _parse_int_env("SESSION_TTL_SECONDS", 1800)
+
+# Per-user rate limiting for AI runs and GitHub imports
+AGENT_RATE_LIMIT_MAX_REQUESTS = _parse_int_env("AGENT_RATE_LIMIT_MAX_REQUESTS", 10)
+AGENT_RATE_LIMIT_WINDOW_SECONDS = _parse_int_env("AGENT_RATE_LIMIT_WINDOW_SECONDS", 60)
 
 
 # ============================================================

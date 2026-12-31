@@ -15,6 +15,7 @@ import {
 function createFakeSupabase({ activeUserId, forceError = null, failOnTable = {} } = {}) {
   const db = {
     projects: [],
+    project_files: [],
     run_history: [],
   };
 
@@ -35,6 +36,11 @@ function createFakeSupabase({ activeUserId, forceError = null, failOnTable = {} 
       insert(row) {
         state.op = "insert";
         state.payload = row;
+        return builder;
+      },
+      upsert(rows) {
+        state.op = "upsert";
+        state.payload = Array.isArray(rows) ? rows : [rows];
         return builder;
       },
       update(patch) {
@@ -117,6 +123,27 @@ function createFakeSupabase({ activeUserId, forceError = null, failOnTable = {} 
         };
         db[table].push(row);
         return { data: state.singleRow ? { ...row } : [{ ...row }], error: null };
+      }
+
+      if (state.op === "upsert") {
+        const upserted = [];
+        for (const item of state.payload) {
+          if (activeUserId && item.user_id !== activeUserId) {
+            return { data: null, error: { message: "new row violates row-level security policy" } };
+          }
+          const idx = db[table].findIndex(
+            (r) => r.project_id === item.project_id && r.path === item.path
+          );
+          if (idx >= 0) {
+            Object.assign(db[table][idx], item);
+            upserted.push({ ...db[table][idx] });
+          } else {
+            const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...item };
+            db[table].push(row);
+            upserted.push({ ...row });
+          }
+        }
+        return { data: upserted, error: null };
       }
 
       if (state.op === "update") {
