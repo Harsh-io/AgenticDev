@@ -1,9 +1,9 @@
 services:
   - type: web
     name: agenticdev-backend
-    runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    runtime: docker
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
@@ -17,6 +17,8 @@ services:
       - key: FRONTEND_ORIGIN
         sync: false
       - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: SUPABASE_JWT_AUDIENCE
         value: authenticated
