@@ -276,8 +276,12 @@ def test_approval_endpoint_rethink_and_graph_retry_loop():
             "event_queue": queue,
         }
 
+        async def fake_parallel_coder(*, tasks, plan, project_context, prompt, **kwargs):
+            return await fake_coder(plan, project_context, prompt, **kwargs)
+
         with patch("langgraph_app.workflow.graph.run_planner", side_effect=fake_planner), \
              patch("langgraph_app.workflow.graph.run_coder", side_effect=fake_coder), \
+             patch("langgraph_app.workflow.graph.run_parallel_coder", side_effect=fake_parallel_coder), \
              patch("langgraph_app.workflow.graph.run_validator", side_effect=fake_validator), \
              patch("langgraph_app.workflow.graph.run_reviewer", side_effect=fake_reviewer):
             approver_task = asyncio.create_task(_drive_approvals())

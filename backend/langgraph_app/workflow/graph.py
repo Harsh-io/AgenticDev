@@ -36,7 +36,15 @@ from langgraph_app.agents.planner import (
     is_off_topic_reply,
     run_planner,
 )
-from langgraph_app.agents.coder import run_coder
+from langgraph_app.agents.coder import (
+    parse_plan_file_tasks,
+    run_coder,
+    run_parallel_coder,
+)
+from langgraph_app.agents.guardrails import (
+    GuardrailViolation,
+    enforce_prompt_guardrails,
+)
 from langgraph_app.agents.validator import (
     STATUS_ERROR,
     STATUS_FAILED,
@@ -220,9 +228,11 @@ async def planner_node(state: WorkflowState) -> dict:
         ))
 
     try:
+        safe_prompt = enforce_prompt_guardrails(state["prompt"], source="planner")
+
         if is_rethink:
             plan = await run_planner(
-                prompt=state["prompt"],
+                prompt=safe_prompt,
                 project_context=state["project_context"],
                 on_status=on_planner_status,
                 previous_plan=state.get("plan", ""),
@@ -231,7 +241,7 @@ async def planner_node(state: WorkflowState) -> dict:
             )
         else:
             plan = await run_planner(
-                prompt=state["prompt"],
+                prompt=safe_prompt,
                 project_context=state["project_context"],
                 on_status=on_planner_status,
             )
@@ -275,6 +285,17 @@ async def planner_node(state: WorkflowState) -> dict:
             "rethink_feedback": "",
             "plan_attempt": plan_attempt,
         }
+
+    except GuardrailViolation as exc:
+        logger.warning("Planner blocked by guardrails: %s", exc)
+        await queue.put(_make_event(
+            agent="System",
+            message=str(exc),
+            event_type="error",
+            status="failed",
+            data={"error": str(exc), "rule": exc.rule},
+        ))
+        return {"plan": "", "error": str(exc)}
 
     except Exception as exc:
         logger.exception("Planner failed: %s", exc)
@@ -508,13 +529,30 @@ async def coder_node(state: WorkflowState) -> dict:
                 on_status=on_coder_status,
             )
         else:
-            raw_response = await run_coder(
-                plan=state["plan"],
-                project_context=state["project_context"],
-                prompt=state["prompt"],
-                on_file_ready=on_coder_file_ready,
-                on_status=on_coder_status,
-            )
+            planned_tasks = parse_plan_file_tasks(state["plan"])
+            if len(planned_tasks) >= 2:
+                await queue.put(_make_event(
+                    agent="Coder",
+                    message=f"Spawning {len(planned_tasks)} parallel file workers with smart model routing...",
+                    event_type="status",
+                    status="running",
+                    data={"parallel": True, "task_count": len(planned_tasks)},
+                ))
+                raw_response = await run_parallel_coder(
+                    tasks=planned_tasks,
+                    plan=state["plan"],
+                    project_context=state["project_context"],
+                    prompt=state["prompt"],
+                    on_file_ready=on_coder_file_ready,
+                )
+            else:
+                raw_response = await run_coder(
+                    plan=state["plan"],
+                    project_context=state["project_context"],
+                    prompt=state["prompt"],
+                    on_file_ready=on_coder_file_ready,
+                    on_status=on_coder_status,
+                )
 
         coding_result = parse_coding_result(raw_response)
 
@@ -556,6 +594,17 @@ async def coder_node(state: WorkflowState) -> dict:
         ))
 
         return {"coding_result": coding_result, "fix_feedback": "", "fix_source": ""}
+
+    except GuardrailViolation as exc:
+        logger.warning("Planner blocked by guardrails: %s", exc)
+        await queue.put(_make_event(
+            agent="System",
+            message=str(exc),
+            event_type="error",
+            status="failed",
+            data={"error": str(exc), "rule": exc.rule},
+        ))
+        return {"plan": "", "error": str(exc)}
 
     except Exception as exc:
         logger.exception("Coder failed: %s", exc)
@@ -719,6 +768,17 @@ async def validator_node(state: WorkflowState) -> dict:
             "fix_source": "",
         }
 
+    except GuardrailViolation as exc:
+        logger.warning("Planner blocked by guardrails: %s", exc)
+        await queue.put(_make_event(
+            agent="System",
+            message=str(exc),
+            event_type="error",
+            status="failed",
+            data={"error": str(exc), "rule": exc.rule},
+        ))
+        return {"plan": "", "error": str(exc)}
+
     except Exception as exc:
         err_detail = f"{type(exc).__name__}: {exc}"
         logger.exception("[Validator] Unexpected validation error: %s", err_detail)
@@ -819,6 +879,17 @@ async def reviewer_node(state: WorkflowState) -> dict:
             }
 
         return {"review_result": review_result, "fix_feedback": "", "fix_source": ""}
+
+    except GuardrailViolation as exc:
+        logger.warning("Planner blocked by guardrails: %s", exc)
+        await queue.put(_make_event(
+            agent="System",
+            message=str(exc),
+            event_type="error",
+            status="failed",
+            data={"error": str(exc), "rule": exc.rule},
+        ))
+        return {"plan": "", "error": str(exc)}
 
     except Exception as exc:
         logger.exception("Reviewer failed: %s", exc)
