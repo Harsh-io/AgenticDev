@@ -145,6 +145,29 @@ def test_graph_autofix_loop_from_validator_to_coder():
     assert state["review_result"]["approved"] is True
 
 
+def test_validator_catches_broken_dom_id_references():
+    broken = validate_generated_files(
+        {
+            "files": [
+                {"path": "index.html", "content": '<html><body><button id="startBtn">Go</button></body></html>'},
+                {"path": "script.js", "content": 'document.getElementById("missingBtn").addEventListener("click", () => {});'},
+            ]
+        }
+    )
+    assert broken["status"] == STATUS_FAILED
+    assert any("missingBtn" in e for e in broken["errors"])
+
+    valid = validate_generated_files(
+        {
+            "files": [
+                {"path": "index.html", "content": '<html><body><button id="startBtn">Go</button></body></html>'},
+                {"path": "script.js", "content": 'document.getElementById("startBtn").addEventListener("click", () => {});'},
+            ]
+        }
+    )
+    assert valid["status"] == STATUS_PASSED
+
+
 def test_graph_autofix_loop_from_reviewer_is_bounded():
     coder_calls = []
     reviewer_calls = 0

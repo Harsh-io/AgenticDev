@@ -61,9 +61,6 @@ except ImportError:  # pragma: no cover - defensive fallback
 # ============================================================
 
 _SIMPLE_EXTENSIONS = {
-    ".html",
-    ".htm",
-    ".css",
     ".json",
     ".md",
     ".txt",
@@ -91,10 +88,10 @@ def select_model_for_task(
 ) -> str:
     """
     Smart model routing:
-    - Simple/boilerplate files (.html, .css, .json, .md, Dockerfile, etc.)
+    - Pure config/docs files (.json, .md, .yaml, Dockerfile, etc.)
       or complexity='simple' -> `GEMINI_FALLBACK_MODEL` (lite/fast).
-    - Complex logic files (.py, .js, .ts, .tsx, .jsx) or complexity='complex'
-      -> `GEMINI_MODEL` (primary).
+    - UI & logic files (.html, .css, .py, .js, .ts, .tsx, .jsx) or complexity='complex'
+      -> `GEMINI_MODEL` (primary, higher UI & code quality).
     """
     if complexity == "simple":
         return GEMINI_FALLBACK_MODEL

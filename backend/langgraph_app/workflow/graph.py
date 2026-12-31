@@ -530,7 +530,11 @@ async def coder_node(state: WorkflowState) -> dict:
             )
         else:
             planned_tasks = parse_plan_file_tasks(state["plan"])
-            if len(planned_tasks) >= 2:
+            # Use cohesive single-pass streaming generation for small coupled web apps
+            # (<= 4 files such as index.html + style.css + script.js) so DOM IDs, CSS
+            # selectors, and JS handlers stay 100% consistent. Use dynamic parallel
+            # workers for larger multi-file projects (5+ files).
+            if len(planned_tasks) >= 5:
                 await queue.put(_make_event(
                     agent="Coder",
                     message=f"Spawning {len(planned_tasks)} parallel file workers with smart model routing...",

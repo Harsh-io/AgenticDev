@@ -55,9 +55,11 @@ def test_guardrails_redact_output_secrets():
 def test_smart_model_routing():
     import config
 
-    assert select_model_for_task(file_path="index.html") == config.GEMINI_FALLBACK_MODEL
-    assert select_model_for_task(file_path="style.css") == config.GEMINI_FALLBACK_MODEL
+    assert select_model_for_task(file_path="README.md") == config.GEMINI_FALLBACK_MODEL
+    assert select_model_for_task(file_path="package.json") == config.GEMINI_FALLBACK_MODEL
     assert select_model_for_task(file_path="Dockerfile") == config.GEMINI_FALLBACK_MODEL
+    assert select_model_for_task(file_path="index.html") == config.GEMINI_MODEL
+    assert select_model_for_task(file_path="style.css") == config.GEMINI_MODEL
     assert select_model_for_task(file_path="src/App.tsx") == config.GEMINI_MODEL
     assert select_model_for_task(file_path="backend/main.py") == config.GEMINI_MODEL
 

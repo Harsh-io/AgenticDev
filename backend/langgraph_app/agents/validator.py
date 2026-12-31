@@ -247,6 +247,50 @@ def _validate_code_delimiters(rel_path: str, content: str) -> str | None:
     return None
 
 
+def _validate_cross_file_dom_ids(
+    html_contents: dict[str, str],
+    js_contents: dict[str, str],
+) -> list[str]:
+    """
+    Verify that static `document.getElementById("...")` and
+    `document.querySelector("#...")` references in JS exist in HTML
+    (or are created dynamically inside JS). Returns error messages for
+    missing IDs so the auto-fix loop can repair broken wiring.
+    """
+    if not html_contents or not js_contents:
+        return []
+
+    defined_ids: set[str] = set()
+    for content in html_contents.values():
+        defined_ids.update(re.findall(r"""\bid\s*=\s*["']([A-Za-z0-9_-]+)["']""", content))
+
+    # Also treat IDs dynamically assigned inside JS template strings / DOM calls as defined.
+    for content in js_contents.values():
+        defined_ids.update(re.findall(r"""\bid\s*=\s*["']([A-Za-z0-9_-]+)["']""", content))
+        defined_ids.update(re.findall(r"""\.id\s*=\s*["']([A-Za-z0-9_-]+)["']""", content))
+        defined_ids.update(
+            re.findall(r"""setAttribute\(\s*["']id["']\s*,\s*["']([A-Za-z0-9_-]+)["']""", content)
+        )
+
+    errors: list[str] = []
+    for js_path, content in js_contents.items():
+        refs: set[str] = set()
+        refs.update(re.findall(r"""getElementById\(\s*["']([A-Za-z0-9_-]+)["']\s*\)""", content))
+        refs.update(
+            re.findall(
+                r"""querySelector\(\s*["']#([A-Za-z0-9_-]+)["']\s*\)""",
+                content,
+            )
+        )
+        missing = sorted(r for r in refs if r not in defined_ids)
+        for missing_id in missing:
+            errors.append(
+                f"Broken DOM reference in {js_path}: element id '{missing_id}' "
+                "was not found in any HTML file."
+            )
+    return errors
+
+
 def _has_eslint_config(base_dir: Path) -> bool:
     candidates = (
         "eslint.config.js",
@@ -344,6 +388,8 @@ def validate_generated_files(
     stderr_parts: list[str] = []
     last_exit_code: int | None = 0
     unsupported_files: list[str] = []
+    html_contents: dict[str, str] = {}
+    js_contents: dict[str, str] = {}
 
     temp_ctx: tempfile.TemporaryDirectory[str] | None = None
     try:
@@ -442,6 +488,7 @@ def validate_generated_files(
                             warnings.append(f"{rel_path} does not define a 'scripts' section.")
 
             elif ext in (".html", ".htm"):
+                html_contents[rel_path] = content
                 html_warnings = _validate_html_references(rel_path, content, known_paths, base_dir)
                 if not content.strip():
                     errors.append(f"HTML file {rel_path} is empty.")
@@ -454,6 +501,7 @@ def validate_generated_files(
                     errors.append(css_err)
 
             elif ext in (".js", ".mjs", ".cjs"):
+                js_contents[rel_path] = content
                 if node_exec:
                     try:
                         proc = _run_subprocess(
@@ -586,6 +634,10 @@ def validate_generated_files(
             warnings.append(
                 f"Skipped unsupported file types for static check: {', '.join(unsupported_files)}"
             )
+
+        dom_errors = _validate_cross_file_dom_ids(html_contents, js_contents)
+        if dom_errors:
+            errors.extend(dom_errors)
 
         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
         stdout_text = "\n".join(p for p in stdout_parts if p)
