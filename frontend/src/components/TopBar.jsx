@@ -1,18 +1,23 @@
 import {
+  Check,
   Download,
   FolderGit2,
   FolderPlus,
   LogOut,
   Moon,
+  Pencil,
   Play,
   Sparkles,
   Sun,
+  X,
 } from "lucide-react";
+import React, { useState } from "react";
 
 export default function TopBar({
   dark,
   onToggleTheme,
   projectName,
+  onRenameProject,
   onRunProject,
   onDownloadProject,
   onOpenLauncher,
@@ -21,6 +26,22 @@ export default function TopBar({
   saveStatus,
   saveError,
 }) {
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(projectName || "");
+
+  const startRename = () => {
+    setDraftName(projectName || "");
+    setEditingName(true);
+  };
+
+  const commitRename = (e) => {
+    if (e) e.preventDefault();
+    const clean = draftName.trim();
+    if (clean && clean !== projectName && onRenameProject) {
+      onRenameProject(clean);
+    }
+    setEditingName(false);
+  };
   const handleDownload = () => {
     console.log("DOWNLOAD BUTTON CLICKED");
     onDownloadProject();
@@ -51,9 +72,49 @@ export default function TopBar({
 
           <span>Project:</span>
 
-          <strong>
-            {projectName || "Untitled Project"}
-          </strong>
+          {editingName ? (
+            <form onSubmit={commitRename} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+              <input
+                type="text"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setEditingName(false);
+                }}
+                autoFocus
+                style={{
+                  width: "140px",
+                  padding: "2px 6px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  borderRadius: "4px",
+                  border: "1px solid var(--border-color)",
+                  background: "var(--bg-surface)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <button type="submit" className="icon-btn" title="Save name">
+                <Check size={13} />
+              </button>
+              <button type="button" className="icon-btn" title="Cancel" onClick={() => setEditingName(false)}>
+                <X size={13} />
+              </button>
+            </form>
+          ) : (
+            <>
+              <strong>{projectName || "Untitled Project"}</strong>
+              {onRenameProject && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Rename Project"
+                  onClick={startRename}
+                >
+                  <Pencil size={12} />
+                </button>
+              )}
+            </>
+          )}
 
           {saveStatus && saveStatus !== "idle" && (
             <span

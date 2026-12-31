@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   ChevronRight,
   Clock,
   FolderOpen,
@@ -13,11 +14,13 @@ import {
   Lock,
   LogOut,
   Moon,
+  Pencil,
   RefreshCw,
   Search,
   Sparkles,
   Sun,
   Trash2,
+  X,
 } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
@@ -56,6 +59,7 @@ export default function ProjectLauncher({
   projectsLoading = false,
   projectsError = null,
   onOpenProject,
+  onRenameProject,
   onDeleteProject,
   onRefreshProjects,
   runHistory = [],
@@ -65,6 +69,8 @@ export default function ProjectLauncher({
 }) {
   const [projectName, setProjectName] = useState("my-web-app");
   const [showNameInput, setShowNameInput] = useState(false);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState("");
 
   // Upload Folder / ZIP state
   const folderInputRef = useRef(null);
@@ -906,29 +912,94 @@ export default function ProjectLauncher({
                         gap: "8px",
                       }}
                     >
-                      <strong
-                        style={{
-                          fontSize: "14px",
-                          color: "var(--text-primary)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {project.name}
-                      </strong>
-                      {onDeleteProject && (
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title={`Delete ${project.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteProject(project.id);
+                      {renamingId === project.id ? (
+                        <form
+                          onClick={(e) => e.stopPropagation()}
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            const clean = renameDraft.trim();
+                            if (clean && onRenameProject) {
+                              await onRenameProject(project.id, clean);
+                            }
+                            setRenamingId(null);
                           }}
+                          style={{ display: "flex", alignItems: "center", gap: "4px", flex: 1, minWidth: 0 }}
                         >
-                          <Trash2 size={14} />
-                        </button>
+                          <input
+                            type="text"
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setRenamingId(null);
+                            }}
+                            autoFocus
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: "3px 6px",
+                              fontSize: "13px",
+                              fontWeight: 600,
+                              borderRadius: "4px",
+                              border: "1px solid var(--border-color)",
+                              background: "var(--bg-panel)",
+                              color: "var(--text-primary)",
+                            }}
+                          />
+                          <button type="submit" className="icon-btn" title="Save name">
+                            <Check size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Cancel"
+                            onClick={() => setRenamingId(null)}
+                          >
+                            <X size={14} />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <strong
+                            style={{
+                              fontSize: "14px",
+                              color: "var(--text-primary)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {project.name}
+                          </strong>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            {onRenameProject && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title={`Rename ${project.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(project.id);
+                                  setRenameDraft(project.name || "");
+                                }}
+                              >
+                                <Pencil size={13} />
+                              </button>
+                            )}
+                            {onDeleteProject && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title={`Delete ${project.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteProject(project.id);
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </>
                       )}
                     </div>
                     <div

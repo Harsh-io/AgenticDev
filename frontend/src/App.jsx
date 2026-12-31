@@ -1324,6 +1324,41 @@ body {
   );
 
 
+  const handleRenameProject = useCallback(
+    async (projectId, newName) => {
+      const cleanName = (newName || "").trim();
+      if (!cleanName) return;
+
+      if (projectId && user?.id) {
+        setProjectsError(null);
+        setSaveStatus("saving");
+        try {
+          const updated = await updateProject({
+            id: projectId,
+            userId: user.id,
+            name: cleanName,
+          });
+          setSavedProjects((cur) =>
+            cur.map((p) => (p.id === projectId ? { ...p, name: updated.name, updatedAt: updated.updatedAt } : p))
+          );
+          setSaveStatus("saved");
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setProjectsError(msg);
+          setSaveStatus("error");
+          setSaveError(msg);
+          return;
+        }
+      }
+
+      if (!projectId || currentProjectIdRef.current === projectId) {
+        setProjectName(cleanName);
+      }
+    },
+    [user?.id]
+  );
+
+
   const handleDeleteProject = useCallback(
     async (projectId) => {
       if (!user?.id || !projectId) return;
@@ -2185,10 +2220,14 @@ body {
                 "edit"
               );
 
+              const incomingName =
+                projectData?.name && projectData.name !== "generated-project"
+                  ? projectData.name
+                  : null;
               const nextProjectName =
-                projectData?.name ||
-                projectName ||
-                "ai-generated-project";
+                (projectName && projectName !== "my-web-app"
+                  ? projectName
+                  : incomingName || projectName) || "ai-generated-project";
 
               setProjectName(
                 nextProjectName
@@ -2835,6 +2874,7 @@ body {
         projectsLoading={projectsLoading}
         projectsError={projectsError}
         onOpenProject={handleOpenSavedProject}
+        onRenameProject={handleRenameProject}
         onDeleteProject={handleDeleteProject}
         onRefreshProjects={refreshUserData}
         runHistory={runHistory}
@@ -2861,6 +2901,10 @@ body {
         }
 
         projectName={projectName}
+
+        onRenameProject={(newName) =>
+          void handleRenameProject(currentProjectIdRef.current, newName)
+        }
 
         userEmail={user?.email}
 
