@@ -67,8 +67,8 @@ async def run_reviewer(
     """
     system_prompt = SYSTEM_PROMPT + task_context_section()
 
-    files_preview = [
-        f"{f['path']}:\n{f.get('content', '')[:300]}..."
+    files_full = [
+        f"=== FILE: {f['path']} ===\n{f.get('content', '')}"
         for f in coding_result.get("files", [])
     ]
 
@@ -85,7 +85,7 @@ async def run_reviewer(
         f"VALIDATION REASON: {validation_result.get('reason') or ''}\n"
         f"VALIDATION ERRORS: {validation_result.get('errors', [])}\n"
         f"VALIDATION WARNINGS: {validation_result.get('warnings', [])}\n\n"
-        f"GENERATED FILES PREVIEW:\n" + "\n---\n".join(files_preview)
+        f"GENERATED FILES (FULL CONTENT):\n" + "\n\n".join(files_full)
     )
 
     messages = [

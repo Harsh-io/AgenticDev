@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowRight,
+  ChevronRight,
   Clock,
   FolderOpen,
   FolderPlus,
@@ -9,14 +10,25 @@ import {
   Github,
   History,
   Loader2,
+  Lock,
   LogOut,
   Moon,
   RefreshCw,
+  Search,
   Sparkles,
   Sun,
   Trash2,
 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  disconnectGithub,
+  getGithubOAuthUrl,
+  getGithubStatus,
+  importGithubRepo,
+  listGithubRepos,
+} from "../services/api";
+import { importLocalFolder, importZipArchive } from "../services/projectImport";
 
 function formatRelativeDate(iso) {
   if (!iso) return "";
@@ -34,6 +46,7 @@ function formatRelativeDate(iso) {
 
 export default function ProjectLauncher({
   onCreateProject,
+  onImportProject,
   onOpenSample,
   dark,
   onToggleTheme,
@@ -53,10 +66,205 @@ export default function ProjectLauncher({
   const [projectName, setProjectName] = useState("my-web-app");
   const [showNameInput, setShowNameInput] = useState(false);
 
+  // Upload Folder / ZIP state
+  const folderInputRef = useRef(null);
+  const zipInputRef = useRef(null);
+  const [folderImporting, setFolderImporting] = useState(false);
+  const [folderError, setFolderError] = useState(null);
+
+  // GitHub OAuth & Import state
+  const [githubConnected, setGithubConnected] = useState(false);
+  const [githubLogin, setGithubLogin] = useState(null);
+  const [githubAvatar, setGithubAvatar] = useState(null);
+  const [githubConnecting, setGithubConnecting] = useState(false);
+  const [githubRepos, setGithubRepos] = useState([]);
+  const [githubReposLoading, setGithubReposLoading] = useState(false);
+  const [githubSearch, setGithubSearch] = useState("");
+  const [showGithubUrlFallback, setShowGithubUrlFallback] = useState(false);
+  const [githubUrl, setGithubUrl] = useState("");
+  const [githubBranch, setGithubBranch] = useState("");
+  const [githubImporting, setGithubImporting] = useState(false);
+  const [importingRepoId, setImportingRepoId] = useState(null);
+  const [githubError, setGithubError] = useState(null);
+
+  const loadGithubRepos = useCallback(async () => {
+    setGithubReposLoading(true);
+    setGithubError(null);
+    try {
+      const data = await listGithubRepos();
+      setGithubRepos(data.repos || []);
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGithubReposLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const connectedFlag = params.get("github_connected");
+    const oauthErr = params.get("github_error");
+
+    if (oauthErr && active) {
+      setGithubError(oauthErr);
+      params.delete("github_error");
+      const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", next);
+    } else if (connectedFlag && active) {
+      params.delete("github_connected");
+      const next = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", next);
+    }
+
+    const syncGithub = async () => {
+      try {
+        const status = await getGithubStatus();
+        if (!active) return;
+        setGithubConnected(Boolean(status.connected));
+        setGithubLogin(status.login || null);
+        setGithubAvatar(status.avatar_url || null);
+        if (status.connected) {
+          await loadGithubRepos();
+        }
+      } catch {
+        // Leave disconnected silently if backend is unreachable.
+      }
+    };
+
+    void syncGithub();
+    return () => {
+      active = false;
+    };
+  }, [loadGithubRepos]);
+
+  async function handleConnectGithub() {
+    setGithubError(null);
+    setGithubConnecting(true);
+    try {
+      const data = await getGithubOAuthUrl(window.location.origin);
+      if (data?.url) {
+        window.location.href = data.url;
+        return;
+      }
+      throw new Error("Could not generate GitHub authorization URL.");
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : String(err));
+      setGithubConnecting(false);
+    }
+  }
+
+  async function handleDisconnectGithub() {
+    setGithubError(null);
+    try {
+      await disconnectGithub();
+      setGithubConnected(false);
+      setGithubLogin(null);
+      setGithubAvatar(null);
+      setGithubRepos([]);
+      setGithubSearch("");
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleImportSelectedRepo(repo) {
+    setGithubError(null);
+    setImportingRepoId(repo.id);
+    setGithubImporting(true);
+    try {
+      const result = await importGithubRepo({
+        url: repo.html_url,
+        branch: repo.default_branch || "",
+      });
+      await onImportProject?.({
+        name: result.name,
+        files: result.files,
+        source: `github:${result.owner}/${result.name}`,
+        skippedCount: result.skipped_count || 0,
+      });
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGithubImporting(false);
+      setImportingRepoId(null);
+    }
+  }
+
   function handleCreate(e) {
     if (e) e.preventDefault();
     const name = projectName.trim() || "my-web-app";
     onCreateProject(name);
+  }
+
+  async function handleFolderChange(e) {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    setFolderError(null);
+    setFolderImporting(true);
+    try {
+      const result = await importLocalFolder(fileList);
+      await onImportProject?.({
+        name: result.name,
+        files: result.files,
+        source: "folder",
+        skippedCount: result.skippedCount,
+      });
+    } catch (err) {
+      setFolderError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFolderImporting(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleZipChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFolderError(null);
+    setFolderImporting(true);
+    try {
+      const result = await importZipArchive(file);
+      await onImportProject?.({
+        name: result.name,
+        files: result.files,
+        source: "zip",
+        skippedCount: result.skippedCount,
+      });
+    } catch (err) {
+      setFolderError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFolderImporting(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleGithubSubmit(e) {
+    e.preventDefault();
+    const trimmedUrl = githubUrl.trim();
+    if (!trimmedUrl) {
+      setGithubError("Please enter a GitHub repository URL.");
+      return;
+    }
+    setGithubError(null);
+    setGithubImporting(true);
+    try {
+      const result = await importGithubRepo({
+        url: trimmedUrl,
+        branch: githubBranch.trim(),
+      });
+      await onImportProject?.({
+        name: result.name,
+        files: result.files,
+        source: `github:${result.owner}/${result.name}`,
+        skippedCount: result.skipped_count || 0,
+      });
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGithubImporting(false);
+    }
   }
 
   return (
@@ -191,13 +399,13 @@ export default function ProjectLauncher({
             )}
           </div>
 
-          {/* 2. Upload Folder (Disabled) */}
-          <div className="launcher-card disabled-card">
+          {/* 2. Upload Folder / ZIP (ACTIVE) */}
+          <div className="launcher-card active-card">
             <div className="card-top">
-              <div className="card-icon muted-icon">
+              <div className="card-icon active-icon">
                 <FolderUp size={22} />
               </div>
-              <span className="card-badge disabled-badge">Coming Soon</span>
+              <span className="card-badge active-badge">Ready to Import</span>
             </div>
 
             <h3 className="card-heading">Upload Folder</h3>
@@ -205,22 +413,356 @@ export default function ProjectLauncher({
               Import a local folder or ZIP archive from your computer directly into
               the in-browser workspace.
             </p>
+
+            <input
+              ref={folderInputRef}
+              type="file"
+              webkitdirectory=""
+              directory=""
+              multiple
+              style={{ display: "none" }}
+              onChange={handleFolderChange}
+            />
+            <input
+              ref={zipInputRef}
+              type="file"
+              accept=".zip,application/zip"
+              style={{ display: "none" }}
+              onChange={handleZipChange}
+            />
+
+            {folderError && (
+              <div
+                role="alert"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "6px",
+                  padding: "8px 10px",
+                  borderRadius: "var(--radius-sm)",
+                  background: "var(--error-bg)",
+                  color: "var(--error-color)",
+                  fontSize: "12px",
+                  marginBottom: "10px",
+                }}
+              >
+                <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{folderError}</span>
+              </div>
+            )}
+
+            <div className="card-action" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={folderImporting}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFolderError(null);
+                  folderInputRef.current?.click();
+                }}
+              >
+                {folderImporting ? <Loader2 size={14} className="spin" /> : <FolderUp size={14} />}
+                <span>{folderImporting ? "Importing..." : "Choose Folder"}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={folderImporting}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFolderError(null);
+                  zipInputRef.current?.click();
+                }}
+              >
+                <span>Upload ZIP</span>
+              </button>
+            </div>
           </div>
 
-          {/* 3. Upload GitHub Link (Disabled) */}
-          <div className="launcher-card disabled-card">
+          {/* 3. Upload GitHub Link (GitHub OAuth + Repo Picker) */}
+          <div className={`launcher-card active-card ${githubConnected || showGithubUrlFallback ? "expanded" : ""}`}>
             <div className="card-top">
-              <div className="card-icon muted-icon">
+              <div className="card-icon active-icon">
                 <Github size={22} />
               </div>
-              <span className="card-badge disabled-badge">Coming Soon</span>
+              <span className="card-badge active-badge">
+                {githubConnected ? "Connected" : "OAuth Connect"}
+              </span>
             </div>
 
             <h3 className="card-heading">Upload GitHub Link</h3>
             <p className="card-desc">
-              Clone any public or private repository using its Git URL into the
-              development environment.
+              {githubConnected
+                ? `Connected as @${githubLogin}. Pick a public or private repository to import.`
+                : "Connect your GitHub account to import public or private repositories into the workspace."}
             </p>
+
+            {githubError && (
+              <div
+                role="alert"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "6px",
+                  padding: "8px 10px",
+                  borderRadius: "var(--radius-sm)",
+                  background: "var(--error-bg)",
+                  color: "var(--error-color)",
+                  fontSize: "12px",
+                  marginBottom: "10px",
+                }}
+              >
+                <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{githubError}</span>
+              </div>
+            )}
+
+            {!githubConnected ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                {/* Pill-style Continue with GitHub button */}
+                <button
+                  type="button"
+                  onClick={handleConnectGithub}
+                  disabled={githubConnecting}
+                  style={{
+                    width: "100%",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    padding: "10px 18px",
+                    borderRadius: "9999px",
+                    border: "1px solid var(--border-color)",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    fontSize: "14px",
+                    fontWeight: 600,
+                    cursor: githubConnecting ? "not-allowed" : "pointer",
+                    boxShadow: "var(--shadow-sm)",
+                    transition: "transform 0.12s ease, box-shadow 0.12s ease",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                    {githubConnecting ? (
+                      <Loader2 size={18} className="spin" />
+                    ) : (
+                      <Github size={19} />
+                    )}
+                    <span>
+                      {githubConnecting ? "Redirecting to GitHub..." : "Continue with GitHub"}
+                    </span>
+                  </span>
+                  <ChevronRight size={17} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowGithubUrlFallback((v) => !v)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    color: "var(--text-muted)",
+                    fontSize: "12px",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    textDecoration: "underline",
+                  }}
+                >
+                  {showGithubUrlFallback ? "Hide public URL input" : "Or import a public repo URL"}
+                </button>
+
+                {showGithubUrlFallback && (
+                  <form
+                    onSubmit={handleGithubSubmit}
+                    style={{ display: "flex", flexDirection: "column", gap: "8px" }}
+                  >
+                    <input
+                      type="url"
+                      className="project-name-input"
+                      value={githubUrl}
+                      onChange={(e) => setGithubUrl(e.target.value)}
+                      placeholder="https://github.com/owner/repo"
+                      disabled={githubImporting}
+                      required
+                    />
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      <input
+                        type="text"
+                        className="project-name-input"
+                        value={githubBranch}
+                        onChange={(e) => setGithubBranch(e.target.value)}
+                        placeholder="Branch (optional)"
+                        disabled={githubImporting}
+                      />
+                      <button
+                        type="submit"
+                        className="btn-primary"
+                        disabled={githubImporting}
+                        style={{ whiteSpace: "nowrap" }}
+                      >
+                        {githubImporting ? <Loader2 size={14} className="spin" /> : null}
+                        <span>Import</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {/* Connected header */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    padding: "6px 10px",
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--bg-surface)",
+                    border: "1px solid var(--border-subtle)",
+                    fontSize: "12px",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                    {githubAvatar && (
+                      <img
+                        src={githubAvatar}
+                        alt={githubLogin || "GitHub"}
+                        style={{ width: 20, height: 20, borderRadius: "50%" }}
+                      />
+                    )}
+                    <strong style={{ color: "var(--text-primary)" }}>@{githubLogin}</strong>
+                  </span>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Refresh repositories"
+                      onClick={loadGithubRepos}
+                      disabled={githubReposLoading}
+                    >
+                      <RefreshCw size={13} className={githubReposLoading ? "spin" : ""} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDisconnectGithub}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "var(--error-color)",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search */}
+                <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                  <Search
+                    size={13}
+                    style={{ position: "absolute", left: 10, color: "var(--text-muted)", pointerEvents: "none" }}
+                  />
+                  <input
+                    type="text"
+                    className="project-name-input"
+                    value={githubSearch}
+                    onChange={(e) => setGithubSearch(e.target.value)}
+                    placeholder="Filter repositories..."
+                    style={{ paddingLeft: 30, fontSize: "12px" }}
+                  />
+                </div>
+
+                {/* Repo list */}
+                <div
+                  style={{
+                    maxHeight: "180px",
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                    paddingRight: "2px",
+                  }}
+                >
+                  {githubReposLoading ? (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        color: "var(--text-muted)",
+                        fontSize: "12px",
+                        padding: "8px 0",
+                      }}
+                    >
+                      <Loader2 size={13} className="spin" />
+                      <span>Loading your repositories...</span>
+                    </div>
+                  ) : (
+                    githubRepos
+                      .filter((r) =>
+                        (r.full_name || r.name || "")
+                          .toLowerCase()
+                          .includes(githubSearch.trim().toLowerCase())
+                      )
+                      .slice(0, 30)
+                      .map((repo) => (
+                        <div
+                          key={repo.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                            padding: "6px 10px",
+                            borderRadius: "var(--radius-sm)",
+                            background: "var(--bg-surface)",
+                            border: "1px solid var(--border-subtle)",
+                            fontSize: "12px",
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "5px",
+                                color: "var(--text-primary)",
+                                fontWeight: 600,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {repo.private && <Lock size={11} style={{ flexShrink: 0, opacity: 0.7 }} />}
+                              <span>{repo.full_name || repo.name}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            disabled={githubImporting}
+                            onClick={() => handleImportSelectedRepo(repo)}
+                            style={{ padding: "4px 10px", fontSize: "11px" }}
+                          >
+                            {importingRepoId === repo.id ? (
+                              <Loader2 size={11} className="spin" />
+                            ) : (
+                              <span>Import</span>
+                            )}
+                          </button>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

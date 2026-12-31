@@ -221,7 +221,7 @@ def test_approval_endpoint_rethink_and_graph_retry_loop():
                 return "Plan v1: basic index.html"
             return "Plan v2: responsive dark mode index.html + style.css"
 
-        async def fake_coder(plan, project_context, prompt):
+        async def fake_coder(plan, project_context, prompt, **kwargs):
             coder_plans.append(plan)
             return '{"summary": "Done", "files": [{"path": "index.html", "content": "<html></html>"}]}'
 

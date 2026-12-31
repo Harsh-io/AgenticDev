@@ -619,3 +619,114 @@ async def invoke_with_retry_and_fallback(
         ) from last_exception
 
     raise RuntimeError("Gemini invocation failed: no models available.")
+
+
+async def stream_with_retry_and_fallback(
+    messages: Sequence[BaseMessage],
+    *,
+    on_chunk: Callable[[str], Awaitable[None]] | None = None,
+    on_status: Callable[[str], Awaitable[None]] | None = None,
+    max_retries: int | None = None,
+    timeout: int | None = None,
+) -> str:
+    """
+    Stream Gemini output incrementally via LangChain's `astream()` while
+    reusing the exact retry and fallback policy of `invoke_with_retry_and_fallback()`.
+
+    If a failure occurs BEFORE any text chunk is emitted, retries/fallbacks
+    proceed transparently. If interrupted mid-stream after text was emitted,
+    raises immediately rather than silently mixing outputs from two calls.
+    """
+    models_to_try = get_model_fallback_chain()
+    effective_max_retries = max(1, max_retries if max_retries is not None else GEMINI_MAX_RETRIES)
+
+    last_exception: Exception | None = None
+    last_category = "unknown"
+    attempted_models: list[str] = []
+
+    for model_index, model_name in enumerate(models_to_try):
+        attempted_models.append(model_name)
+        llm = build_llm(model=model_name, timeout=timeout, max_retries=1)
+
+        for attempt in range(1, effective_max_retries + 1):
+            emitted_any = False
+            chunks: list[str] = []
+
+            try:
+                async for chunk in llm.astream(messages):
+                    piece = extract_text_from_content(getattr(chunk, "content", ""))
+                    if not piece:
+                        continue
+                    emitted_any = True
+                    chunks.append(piece)
+                    if on_chunk:
+                        await on_chunk(piece)
+
+                full_text = "".join(chunks)
+                if full_text:
+                    return full_text
+                raise RuntimeError(f"Gemini model '{model_name}' returned an empty stream.")
+
+            except Exception as exc:
+                last_exception = exc
+                if emitted_any:
+                    final_reason = format_gemini_error(exc)
+                    logger.error(
+                        "GEMINI STREAM INTERRUPTED | model=%s | reason=%s",
+                        model_name,
+                        final_reason,
+                    )
+                    raise RuntimeError(
+                        f"Gemini stream interrupted ({final_reason}) on model '{model_name}': "
+                        f"{type(exc).__name__}: {_redact_secrets(str(exc)) or repr(exc)}"
+                    ) from exc
+
+                category, status_code, retryable, allow_fallback = _classify_gemini_error(exc)
+                last_category = category
+                retry_after = (
+                    _extract_retry_after_seconds(exc)
+                    if category in ("rate_limited", "quota_exhausted")
+                    else None
+                )
+                has_next_model = model_index < (len(models_to_try) - 1)
+
+                logger.warning(
+                    "Gemini stream attempt %d/%d failed | model=%s | category=%s | status=%s",
+                    attempt,
+                    effective_max_retries,
+                    model_name,
+                    category,
+                    status_code,
+                )
+
+                if not retryable and not allow_fallback:
+                    final_reason = format_gemini_error(exc)
+                    raise RuntimeError(
+                        f"Gemini stream aborted ({final_reason}) on model '{model_name}': "
+                        f"{type(exc).__name__}: {_redact_secrets(str(exc)) or repr(exc)}"
+                    ) from exc
+
+                if not retryable and allow_fallback:
+                    break
+
+                if attempt < effective_max_retries:
+                    delay = _compute_retry_delay(attempt, category, retry_after)
+                    if on_status:
+                        try:
+                            await on_status(
+                                f"Gemini {model_name} temporary stream error. "
+                                f"Retrying in {delay:.1f}s (attempt {attempt}/{effective_max_retries})..."
+                            )
+                        except Exception:
+                            pass
+                    await asyncio.sleep(delay)
+
+    if last_exception is not None:
+        final_reason = format_gemini_error(last_exception)
+        raise RuntimeError(
+            f"Gemini streaming failed ({final_reason}) after trying models {attempted_models}: "
+            f"{type(last_exception).__name__}: "
+            f"{_redact_secrets(str(last_exception)) or repr(last_exception)}"
+        ) from last_exception
+
+    raise RuntimeError("Gemini streaming failed: no models available.")

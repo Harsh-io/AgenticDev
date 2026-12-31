@@ -17,7 +17,13 @@ from typing import Any, AsyncGenerator
 
 from models import ProjectSnapshot
 
-from langgraph_app.workflow.graph import get_compiled_graph, WorkflowState
+from config import APPROVAL_TTL_SECONDS, SESSION_TTL_SECONDS
+from adk_app.workflow.approval import cleanup_expired_approvals
+from langgraph_app.workflow.graph import (
+    DEFAULT_MAX_FIX_ATTEMPTS,
+    get_compiled_graph,
+    WorkflowState,
+)
 from langgraph_app.agents.llm import format_gemini_error
 from observability.langsmith import build_run_config, configure_langsmith
 
@@ -56,10 +62,48 @@ def _build_project_context(project: ProjectSnapshot | None) -> str:
 _session_store: dict[str, dict[str, Any]] = {}
 
 
-def _record_session_event(session_id: str, event: dict) -> None:
-    if session_id not in _session_store:
-        _session_store[session_id] = {"events": [], "status": "active"}
+def cleanup_expired_sessions(ttl_seconds: int = SESSION_TTL_SECONDS) -> int:
+    """
+    Evict completed, failed, or cancelled sessions older than `ttl_seconds`.
+    Active sessions are never evicted during normal TTL sweeps (only abandoned
+    ones older than 4x `ttl_seconds`).
+    Returns the number of evicted sessions.
+    """
+    if ttl_seconds <= 0:
+        return 0
 
+    now = time.time()
+    expired_ids: list[str] = []
+
+    for sid, entry in list(_session_store.items()):
+        age = now - float(entry.get("updated_at") or now)
+        status = entry.get("status", "active")
+        if status == "active":
+            if age >= ttl_seconds * 4:
+                expired_ids.append(sid)
+        elif age >= ttl_seconds:
+            expired_ids.append(sid)
+
+    for sid in expired_ids:
+        _session_store.pop(sid, None)
+
+    if expired_ids:
+        logger.info("SESSION CLEANUP | evicted=%d", len(expired_ids))
+
+    return len(expired_ids)
+
+
+def _record_session_event(session_id: str, event: dict) -> None:
+    cleanup_expired_sessions()
+
+    if session_id not in _session_store:
+        _session_store[session_id] = {
+            "events": [],
+            "status": "active",
+            "updated_at": time.time(),
+        }
+
+    _session_store[session_id]["updated_at"] = time.time()
     _session_store[session_id]["events"].append(
         {
             "author": event.get("agent", "System"),
@@ -74,6 +118,7 @@ async def get_session_memory(session_id: str) -> dict[str, Any]:
     Returns lightweight session memory compatible with the frontend's
     Session memory panel.
     """
+    cleanup_expired_sessions()
     store = _session_store.get(session_id)
 
     if store is None:
@@ -89,7 +134,7 @@ async def get_session_memory(session_id: str) -> dict[str, Any]:
 
     return {
         "session_id": session_id,
-        "status": "active",
+        "status": store.get("status", "active"),
         "events": events[-15:],
         "events_count": len(events),
         "state": {},
@@ -141,6 +186,10 @@ async def run_langgraph_workflow(
         "rethink_requested": False,
         "rethink_feedback": "",
         "plan_attempt": 1,
+        "fix_attempt": 0,
+        "max_fix_attempts": DEFAULT_MAX_FIX_ATTEMPTS,
+        "fix_feedback": "",
+        "fix_source": "",
         "error": "",
         "event_queue": event_queue,
     }
@@ -194,26 +243,46 @@ async def run_langgraph_workflow(
             await event_queue.put(None)  # sentinel
 
     graph_task = asyncio.create_task(_run_graph())
+    final_status = "completed"
 
-    # Read from queue and yield until we receive the sentinel (None).
-    while True:
-        event = await event_queue.get()
-
-        if event is None:
-            # Workflow complete.
-            break
-
-        _record_session_event(session_id, event)
-
-        yield event
-
-    # Ensure graph task is fully done.
     try:
-        await asyncio.wait_for(graph_task, timeout=5.0)
-    except (asyncio.TimeoutError, asyncio.CancelledError):
-        pass
+        # Read from queue and yield until we receive the sentinel (None).
+        while True:
+            event = await event_queue.get()
 
-    logger.info("LANGGRAPH RUN COMPLETE | run_id=%s", session_id)
+            if event is None:
+                # Workflow complete.
+                break
+
+            if event.get("type") == "run_completed" and event.get("status") == "failed":
+                final_status = "failed"
+
+            _record_session_event(session_id, event)
+
+            yield event
+    except asyncio.CancelledError:
+        final_status = "cancelled"
+        graph_task.cancel()
+        raise
+    except Exception:
+        final_status = "failed"
+        raise
+    finally:
+        # Ensure graph task is fully done.
+        if not graph_task.done():
+            try:
+                await asyncio.wait_for(graph_task, timeout=5.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                graph_task.cancel()
+
+        if session_id in _session_store:
+            _session_store[session_id]["status"] = final_status
+            _session_store[session_id]["updated_at"] = time.time()
+
+        cleanup_expired_sessions()
+        cleanup_expired_approvals(ttl_seconds=APPROVAL_TTL_SECONDS)
+
+        logger.info("LANGGRAPH RUN COMPLETE | run_id=%s | status=%s", session_id, final_status)
 
 
 # Primary runner interface

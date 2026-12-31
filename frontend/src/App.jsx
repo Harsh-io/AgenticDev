@@ -1120,6 +1120,86 @@ body {
     );
 
 
+  const handleImportProject = useCallback(
+    async ({ name, files: importedFiles, source = "import", skippedCount = 0 }) => {
+      const cleanName = (name || "imported-project").trim() || "imported-project";
+      const safeFiles = Array.isArray(importedFiles) ? importedFiles : [];
+      if (safeFiles.length === 0) {
+        setProjectsError("No supported text files found to import.");
+        return;
+      }
+
+      setCreatingProject(true);
+      setProjectsError(null);
+      setSaveError(null);
+
+      try {
+        if (user?.id) {
+          const created = await createProject({
+            userId: user.id,
+            name: cleanName,
+            files: safeFiles,
+          });
+          currentProjectIdRef.current = created.id;
+          setCurrentProjectId(created.id);
+          skipNextAutoSaveRef.current = true;
+          lastSavedSnapshotRef.current = JSON.stringify(safeFiles);
+          setSaveStatus("saved");
+          setSavedProjects((cur) => [
+            created,
+            ...cur.filter((p) => p.id !== created.id),
+          ]);
+        } else {
+          currentProjectIdRef.current = null;
+          setCurrentProjectId(null);
+          setSaveStatus("idle");
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setProjectsError(msg);
+        setSaveStatus("error");
+        setSaveError(msg);
+        throw err;
+      } finally {
+        setCreatingProject(false);
+      }
+
+      const preferredEntry =
+        safeFiles.find((f) => /^(index\.html|src\/App\.(jsx|tsx)|src\/main\.(jsx|tsx))$/i.test(f.path))?.path ||
+        safeFiles[0].path;
+
+      setProjectMode("edit");
+      setProjectName(cleanName);
+      filesRef.current = safeFiles;
+      setFiles(safeFiles);
+      setSelectedPath(preferredEntry);
+      setOpenFiles(safeFiles.slice(0, 6).map((f) => f.path));
+      setPreviewUrl(null);
+      setApproval(null);
+      setRunId(null);
+      setWorkflowStatus("idle");
+      setChanges([]);
+
+      const skipNote = skippedCount > 0 ? ` (${skippedCount} binary/ignored files skipped)` : "";
+      setEvents([
+        makeEvent("status", `Imported project "${cleanName}" from ${source}${skipNote}.`),
+        makeEvent("success", `${safeFiles.length} files loaded into workspace and saved.`),
+      ]);
+      setMessages([
+        {
+          id: crypto.randomUUID(),
+          sender: "assistant",
+          content: `Imported "${cleanName}" (${safeFiles.length} files${skipNote}).\n\nAsk me to explain, refactor, debug, or add new features to this project.`,
+          timestamp: new Date().toISOString(),
+          modifiedFiles: safeFiles.slice(0, 6).map((f) => f.path),
+        },
+      ]);
+      setViewMode("workspace");
+    },
+    [user?.id]
+  );
+
+
   const handleOpenSavedProject = useCallback(
     (project) => {
       if (!project) return;
@@ -2644,6 +2724,10 @@ body {
       <ProjectLauncher
         onCreateProject={
           handleCreateNewProject
+        }
+
+        onImportProject={
+          handleImportProject
         }
 
         onOpenSample={

@@ -7,13 +7,13 @@ Workflow:
   planner_node
       ↓  (emits plan_approval SSE and waits for human)
   plan_approval_node
-      ↓  (approved → coder_node | rejected → end_node)
+      ↓  (approved → coder_node | rethink → planner_node | rejected → rejected_node)
   coder_node
       ↓
   validator_node
-      ↓
+      ↓  (FAILED & retries left → coder_node | else → reviewer_node)
   reviewer_node
-      ↓
+      ↓  (approved=false with issues & retries left → coder_node | else → end_node)
   end_node
 
 Human approval is handled with asyncio.Event and the existing frontend API
@@ -48,10 +48,12 @@ from langgraph_app.agents.validator import (
 from langgraph_app.agents.reviewer import run_reviewer
 from langgraph_app.agents.llm import format_gemini_error
 
+from config import APPROVAL_TIMEOUT_SECONDS
 from adk_app.workflow.approval import (
     PLAN_APPROVAL,
     BUILD_APPROVAL,
     create_approval,
+    delete_approval,
     wait_for_approval,
 )
 
@@ -163,6 +165,9 @@ h1 { font-size: 2rem; margin-bottom: 1rem; }
 # LANGGRAPH STATE
 # ============================================================
 
+DEFAULT_MAX_FIX_ATTEMPTS = 2
+
+
 class WorkflowState(TypedDict):
     prompt: str
     project_context: str
@@ -177,6 +182,10 @@ class WorkflowState(TypedDict):
     rethink_requested: bool
     rethink_feedback: str
     plan_attempt: int
+    fix_attempt: int
+    max_fix_attempts: int
+    fix_feedback: str
+    fix_source: str
     error: str
     # asyncio.Queue for streaming events out to the runner
     event_queue: Any  # asyncio.Queue[dict | None]
@@ -317,9 +326,31 @@ async def plan_approval_node(state: WorkflowState) -> dict:
         },
     ))
 
-    logger.info("Waiting for plan approval | run_id=%s", run_id)
+    logger.info(
+        "Waiting for plan approval | run_id=%s | timeout=%ss",
+        run_id,
+        APPROVAL_TIMEOUT_SECONDS,
+    )
 
-    approved = await wait_for_approval(run_id, PLAN_APPROVAL)
+    approved = await wait_for_approval(
+        run_id,
+        PLAN_APPROVAL,
+        timeout_seconds=APPROVAL_TIMEOUT_SECONDS,
+    )
+
+    if approved and approved.status == "timeout":
+        delete_approval(run_id, PLAN_APPROVAL)
+        timeout_msg = (
+            f"Plan approval timed out after {APPROVAL_TIMEOUT_SECONDS}s. Workflow stopped."
+        )
+        await queue.put(_make_event(
+            agent="System",
+            message=timeout_msg,
+            event_type="error",
+            status="failed",
+            data={"reason": "timeout", "timeout_seconds": APPROVAL_TIMEOUT_SECONDS},
+        ))
+        return {"approved_plan": False, "rejected": True, "error": timeout_msg}
 
     if approved and approved.status == "rethink":
         edited_plan = getattr(approved, "edited_plan", None)
@@ -418,20 +449,72 @@ async def plan_approval_node(state: WorkflowState) -> dict:
 
 async def coder_node(state: WorkflowState) -> dict:
     queue: asyncio.Queue = state["event_queue"]
+    fix_feedback = (state.get("fix_feedback") or "").strip()
+    fix_source = (state.get("fix_source") or "").strip()
+    fix_attempt = int(state.get("fix_attempt") or 0)
+    max_fix_attempts = int(state.get("max_fix_attempts") or DEFAULT_MAX_FIX_ATTEMPTS)
+    is_auto_fix = bool(fix_feedback)
 
     await queue.put(_make_event(
         agent="Coder",
-        message="Implementing the approved plan — writing all project files...",
+        message=(
+            f"Auto-fixing {fix_source or 'validation/review'} issues "
+            f"(attempt {fix_attempt}/{max_fix_attempts})..."
+            if is_auto_fix
+            else "Implementing the approved plan — writing all project files..."
+        ),
         event_type="agent_started",
         status="running",
+        data={"auto_fix": True, "fix_attempt": fix_attempt, "fix_source": fix_source}
+        if is_auto_fix
+        else None,
     ))
 
+    streamed_paths: set[str] = set()
+
+    async def on_coder_file_ready(file_obj: dict[str, str]) -> None:
+        path = file_obj.get("path", "")
+        if not path or path in streamed_paths:
+            return
+        streamed_paths.add(path)
+        await queue.put(_make_event(
+            agent="Coder",
+            message=f"Written: {path}",
+            event_type="file_created",
+            status="completed",
+            path=path,
+            data={"content": file_obj["content"], "streamed": True},
+        ))
+
+    async def on_coder_status(status_msg: str) -> None:
+        await queue.put(_make_event(
+            agent="Coder",
+            message=status_msg,
+            event_type="status",
+            status="running",
+        ))
+
     try:
-        raw_response = await run_coder(
-            plan=state["plan"],
-            project_context=state["project_context"],
-            prompt=state["prompt"],
-        )
+        if is_auto_fix:
+            previous_files = (state.get("coding_result") or {}).get("files", [])
+            raw_response = await run_coder(
+                plan=state["plan"],
+                project_context=state["project_context"],
+                prompt=state["prompt"],
+                previous_files=previous_files,
+                fix_feedback=fix_feedback,
+                fix_attempt=fix_attempt,
+                on_file_ready=on_coder_file_ready,
+                on_status=on_coder_status,
+            )
+        else:
+            raw_response = await run_coder(
+                plan=state["plan"],
+                project_context=state["project_context"],
+                prompt=state["prompt"],
+                on_file_ready=on_coder_file_ready,
+                on_status=on_coder_status,
+            )
 
         coding_result = parse_coding_result(raw_response)
 
@@ -444,13 +527,18 @@ async def coder_node(state: WorkflowState) -> dict:
             }
 
         logger.info(
-            "Coder completed. Files=%d summary=%s",
+            "Coder completed (auto_fix=%s, attempt=%d, streamed=%d). Files=%d summary=%s",
+            is_auto_fix,
+            fix_attempt,
+            len(streamed_paths),
             len(coding_result.get("files", [])),
             coding_result.get("summary", "")[:80],
         )
 
-        # Emit file_created events for each generated file
+        # Emit file_created events for any files not already streamed live.
         for file in coding_result.get("files", []):
+            if file["path"] in streamed_paths:
+                continue
             await queue.put(_make_event(
                 agent="Coder",
                 message=f"Written: {file['path']}",
@@ -467,7 +555,7 @@ async def coder_node(state: WorkflowState) -> dict:
             status="completed",
         ))
 
-        return {"coding_result": coding_result}
+        return {"coding_result": coding_result, "fix_feedback": "", "fix_source": ""}
 
     except Exception as exc:
         logger.exception("Coder failed: %s", exc)
@@ -484,7 +572,12 @@ async def coder_node(state: WorkflowState) -> dict:
             status="failed",
         ))
 
-        return {"coding_result": fallback, "error": str(exc)}
+        return {
+            "coding_result": fallback,
+            "fix_feedback": "",
+            "fix_source": "",
+            "error": str(exc),
+        }
 
 
 async def validator_node(state: WorkflowState) -> dict:
@@ -587,7 +680,44 @@ async def validator_node(state: WorkflowState) -> dict:
             },
         ))
 
-        return {"validation_result": validation_result}
+        fix_attempt = int(state.get("fix_attempt") or 0)
+        max_fix_attempts = int(state.get("max_fix_attempts") or DEFAULT_MAX_FIX_ATTEMPTS)
+        should_retry = (
+            status_val == STATUS_FAILED
+            and bool(errors)
+            and fix_attempt < max_fix_attempts
+        )
+
+        if should_retry:
+            next_attempt = fix_attempt + 1
+            feedback = "STATIC VALIDATION ERRORS:\n" + "\n".join(f"- {e}" for e in errors)
+            await queue.put(_make_event(
+                agent="System",
+                message=(
+                    f"Validation failed — sending errors back to Coder for auto-fix "
+                    f"(attempt {next_attempt}/{max_fix_attempts})."
+                ),
+                event_type="status",
+                status="running",
+                data={
+                    "auto_fix": True,
+                    "fix_source": "validator",
+                    "fix_attempt": next_attempt,
+                    "max_fix_attempts": max_fix_attempts,
+                },
+            ))
+            return {
+                "validation_result": validation_result,
+                "fix_attempt": next_attempt,
+                "fix_feedback": feedback,
+                "fix_source": "validator",
+            }
+
+        return {
+            "validation_result": validation_result,
+            "fix_feedback": "",
+            "fix_source": "",
+        }
 
     except Exception as exc:
         err_detail = f"{type(exc).__name__}: {exc}"
@@ -622,7 +752,7 @@ async def validator_node(state: WorkflowState) -> dict:
             },
         ))
 
-        return {"validation_result": validation_result}
+        return {"validation_result": validation_result, "fix_feedback": "", "fix_source": ""}
 
 
 async def reviewer_node(state: WorkflowState) -> dict:
@@ -650,7 +780,45 @@ async def reviewer_node(state: WorkflowState) -> dict:
             status="completed",
         ))
 
-        return {"review_result": review_result}
+        issues = [
+            str(item).strip()
+            for item in (review_result.get("issues") or [])
+            if str(item).strip()
+        ]
+        fix_attempt = int(state.get("fix_attempt") or 0)
+        max_fix_attempts = int(state.get("max_fix_attempts") or DEFAULT_MAX_FIX_ATTEMPTS)
+        should_retry = (
+            review_result.get("approved") is False
+            and bool(issues)
+            and fix_attempt < max_fix_attempts
+        )
+
+        if should_retry:
+            next_attempt = fix_attempt + 1
+            feedback = "CODE REVIEW ISSUES:\n" + "\n".join(f"- {issue}" for issue in issues)
+            await queue.put(_make_event(
+                agent="System",
+                message=(
+                    f"Reviewer found issues — sending feedback back to Coder for auto-fix "
+                    f"(attempt {next_attempt}/{max_fix_attempts})."
+                ),
+                event_type="status",
+                status="running",
+                data={
+                    "auto_fix": True,
+                    "fix_source": "reviewer",
+                    "fix_attempt": next_attempt,
+                    "max_fix_attempts": max_fix_attempts,
+                },
+            ))
+            return {
+                "review_result": review_result,
+                "fix_attempt": next_attempt,
+                "fix_feedback": feedback,
+                "fix_source": "reviewer",
+            }
+
+        return {"review_result": review_result, "fix_feedback": "", "fix_source": ""}
 
     except Exception as exc:
         logger.exception("Reviewer failed: %s", exc)
@@ -766,6 +934,18 @@ def route_after_planner(state: WorkflowState) -> str:
     return "plan_approval"
 
 
+def route_after_validator(state: WorkflowState) -> str:
+    if state.get("fix_source") == "validator":
+        return "coder"
+    return "reviewer"
+
+
+def route_after_reviewer(state: WorkflowState) -> str:
+    if state.get("fix_source") == "reviewer":
+        return "coder"
+    return "end"
+
+
 # ============================================================
 # BUILD GRAPH
 # ============================================================
@@ -801,8 +981,16 @@ def build_graph() -> StateGraph:
     )
 
     graph.add_edge("coder", "validator")
-    graph.add_edge("validator", "reviewer")
-    graph.add_edge("reviewer", "end")
+    graph.add_conditional_edges(
+        "validator",
+        route_after_validator,
+        {"coder": "coder", "reviewer": "reviewer"},
+    )
+    graph.add_conditional_edges(
+        "reviewer",
+        route_after_reviewer,
+        {"coder": "coder", "end": "end"},
+    )
     graph.add_edge("end", END)
     graph.add_edge("rejected", END)
     graph.add_edge("off_topic", END)

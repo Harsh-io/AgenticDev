@@ -225,3 +225,95 @@ export async function fetchSessionMemory(
     return null;
   }
 }
+
+export async function importGithubRepo({ url, branch = "", token = "" }) {
+  const headers = await getAuthHeaders({
+    "Content-Type": "application/json",
+  });
+
+  const payload = { url: url.trim() };
+  if (branch && branch.trim()) payload.branch = branch.trim();
+  if (token && token.trim()) payload.token = token.trim();
+
+  const response = await fetch(`${API_BASE}/api/projects/import/github`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+
+  handleUnauthorized(response);
+
+  if (!response.ok) {
+    let detail = `GitHub import failed (${response.status})`;
+    try {
+      const data = await response.json();
+      detail = data.error || data.detail || detail;
+    } catch {
+      const text = await response.text().catch(() => "");
+      if (text) detail = text;
+    }
+    throw new Error(detail);
+  }
+
+  return response.json();
+}
+
+export async function getGithubStatus() {
+  const headers = await getAuthHeaders();
+  const response = await fetch(`${API_BASE}/api/github/status`, { headers });
+  handleUnauthorized(response);
+  if (!response.ok) {
+    return { configured: false, connected: false, login: null, avatar_url: null };
+  }
+  return response.json();
+}
+
+export async function getGithubOAuthUrl(returnTo = window.location.origin) {
+  const headers = await getAuthHeaders();
+  const params = new URLSearchParams({ return_to: returnTo });
+  const response = await fetch(`${API_BASE}/api/github/oauth/url?${params.toString()}`, {
+    headers,
+  });
+  handleUnauthorized(response);
+  if (!response.ok) {
+    let detail = `Failed to start GitHub connection (${response.status})`;
+    try {
+      const data = await response.json();
+      detail = data.error || data.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function listGithubRepos() {
+  const headers = await getAuthHeaders();
+  const response = await fetch(`${API_BASE}/api/github/repos`, { headers });
+  handleUnauthorized(response);
+  if (!response.ok) {
+    let detail = `Failed to load GitHub repositories (${response.status})`;
+    try {
+      const data = await response.json();
+      detail = data.error || data.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function disconnectGithub() {
+  const headers = await getAuthHeaders();
+  const response = await fetch(`${API_BASE}/api/github/disconnect`, {
+    method: "POST",
+    headers,
+  });
+  handleUnauthorized(response);
+  if (!response.ok) {
+    throw new Error("Failed to disconnect GitHub account.");
+  }
+  return response.json();
+}

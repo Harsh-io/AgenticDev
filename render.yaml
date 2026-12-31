@@ -20,6 +20,12 @@ services:
         sync: false
       - key: SUPABASE_JWT_AUDIENCE
         value: authenticated
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_REDIRECT_URI
+        sync: false
       - key: LANGSMITH_TRACING
         value: "false"
       - key: LANGSMITH_API_KEY

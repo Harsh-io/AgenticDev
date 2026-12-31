@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -12,15 +14,31 @@ if _BACKEND_DIR not in sys.path:
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from auth.security import (
     AuthenticatedUser,
+    cleanup_expired_run_owners,
     get_current_user,
     register_run_owner,
     require_run_owner,
 )
-from config import FRONTEND_ORIGIN
+from github_import import fetch_github_repository
+from github_oauth import (
+    build_github_authorize_url,
+    disconnect_github,
+    get_github_connection_status,
+    get_github_token,
+    handle_github_callback,
+    list_user_github_repos,
+)
+from config import (
+    APPROVAL_TTL_SECONDS,
+    FRONTEND_ORIGIN,
+    LOG_LEVEL,
+    SESSION_TTL_SECONDS,
+)
 
 from models import (
     AgentEvent,
@@ -39,12 +57,14 @@ from observability.langsmith import (
 )
 
 from langgraph_app.workflow.runner import (
+    cleanup_expired_sessions,
     run_adk_workflow,
     get_session_memory,
 )
 from langgraph_app.agents.llm import format_gemini_error
 
 from adk_app.workflow.approval import (
+    cleanup_expired_approvals,
     get_approval,
     resolve_approval,
     approval_to_dict,
@@ -56,7 +76,7 @@ from adk_app.workflow.approval import (
 # ============================================================
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
     format=(
         "%(asctime)s | "
         "%(levelname)s | "
@@ -72,8 +92,35 @@ configure_langsmith()
 
 
 # ============================================================
-# FASTAPI
+# FASTAPI LIFESPAN & PERIODIC MEMORY CLEANUP
 # ============================================================
+
+_MEMORY_SWEEP_INTERVAL_SECONDS = 300
+
+
+async def _periodic_memory_cleanup():
+    while True:
+        await asyncio.sleep(_MEMORY_SWEEP_INTERVAL_SECONDS)
+        try:
+            cleanup_expired_sessions(ttl_seconds=SESSION_TTL_SECONDS)
+            cleanup_expired_approvals(ttl_seconds=APPROVAL_TTL_SECONDS, force=True)
+            cleanup_expired_run_owners(ttl_seconds=SESSION_TTL_SECONDS)
+        except Exception:
+            logger.exception("Periodic memory cleanup encountered an error.")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    cleanup_task = asyncio.create_task(_periodic_memory_cleanup())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+
 
 app = FastAPI(
     title="AgenticDev.ai",
@@ -82,6 +129,7 @@ app = FastAPI(
         "Production-style AI coding agent "
         "using LangChain + LangGraph with Gemini models"
     ),
+    lifespan=_lifespan,
 )
 
 @app.get("/")
@@ -245,6 +293,103 @@ async def get_auth_me(
         "role": current_user.role,
         "user_metadata": current_user.user_metadata,
     }
+
+
+# ============================================================
+# GITHUB OAUTH & REPOSITORY IMPORT
+# ============================================================
+
+@app.get("/api/github/oauth/url")
+async def github_oauth_url(
+    request: Request,
+    return_to: str | None = None,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Return the GitHub OAuth authorize URL for connecting the user's account."""
+    default_callback = str(request.url_for("github_oauth_callback"))
+    try:
+        authorize_url = build_github_authorize_url(
+            current_user.id,
+            return_to=return_to,
+            default_callback_url=default_callback,
+        )
+        return {"url": authorize_url}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/github/oauth/callback", name="github_oauth_callback")
+async def github_oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    """Handle GitHub OAuth callback and redirect back to the frontend."""
+    redirect_url = await handle_github_callback(code=code, state=state, error=error)
+    return RedirectResponse(url=redirect_url, status_code=302)
+
+
+@app.get("/api/github/status")
+async def github_status(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Return whether the current user has connected their GitHub account."""
+    return get_github_connection_status(current_user.id)
+
+
+@app.get("/api/github/repos")
+async def github_repos(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """List public & private repositories accessible to the connected GitHub account."""
+    try:
+        repos = await list_user_github_repos(current_user.id)
+        return {"repos": repos}
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/github/disconnect")
+async def github_disconnect(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Disconnect the current user's GitHub OAuth session."""
+    disconnect_github(current_user.id)
+    return {"connected": False}
+
+
+class GitHubImportRequest(BaseModel):
+    url: str = Field(min_length=1, description="GitHub repository URL")
+    branch: str | None = Field(default=None, description="Optional branch or tag name")
+    token: str | None = Field(
+        default=None,
+        description="Optional GitHub PAT for private repos (used once, never stored)",
+    )
+
+
+@app.post("/api/projects/import/github")
+async def import_github_project(
+    request: GitHubImportRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Import a public or private GitHub repository into the workspace."""
+    token_to_use = request.token or get_github_token(current_user.id)
+    try:
+        return await fetch_github_repository(
+            request.url,
+            branch=request.branch,
+            token=token_to_use,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 # ============================================================

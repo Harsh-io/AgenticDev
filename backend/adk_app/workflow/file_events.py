@@ -293,3 +293,128 @@ def _extract_balanced_json(
                 ]
 
     return None
+
+
+# ============================================================
+# INCREMENTAL STREAMING FILE EXTRACTOR
+# ============================================================
+
+class IncrementalFileExtractor:
+    """
+    Stateful parser for incrementally streamed Coder JSON responses.
+
+    Feed text chunks via `feed(chunk)`. As soon as each complete file object
+    inside `"files": [ { "path": "...", "content": "..." }, ... ]` closes,
+    it is parsed, validated, deduplicated by path, and returned immediately.
+
+    Safe against:
+    - Partial JSON chunks split across arbitrary token boundaries
+    - Escaped quotes, newlines, and curly braces inside source code strings
+    - Markdown code fences surrounding the JSON
+    - Truncated or interrupted streams (incomplete objects are ignored)
+    """
+
+    def __init__(self) -> None:
+        self._buffer = ""
+        self._seen_paths: set[str] = set()
+        self._in_files_array = False
+        self._scan_pos = 0
+
+    @property
+    def full_text(self) -> str:
+        return self._buffer
+
+    def feed(self, chunk: str) -> list[dict[str, str]]:
+        if not chunk:
+            return []
+        self._buffer += chunk
+        return self._extract_ready_files()
+
+    def _locate_files_array_start(self) -> bool:
+        match = re.search(r'"files"\s*:\s*\[', self._buffer)
+        if not match:
+            return False
+        self._scan_pos = match.end()
+        self._in_files_array = True
+        return True
+
+    def _extract_ready_files(self) -> list[dict[str, str]]:
+        if not self._in_files_array and not self._locate_files_array_start():
+            return []
+
+        ready: list[dict[str, str]] = []
+        buf = self._buffer
+        n = len(buf)
+        pos = self._scan_pos
+
+        while pos < n:
+            ch = buf[pos]
+            if ch in " \t\r\n,":
+                pos += 1
+                continue
+            if ch == "]":
+                # Reached end of the files array.
+                self._scan_pos = pos + 1
+                break
+            if ch != "{":
+                pos += 1
+                continue
+
+            # Scan for the matching closing '}' honoring JSON strings & escapes.
+            obj_start = pos
+            depth = 0
+            in_string = False
+            escaped = False
+            closed_at: int | None = None
+
+            for idx in range(obj_start, n):
+                c = buf[idx]
+                if in_string:
+                    if escaped:
+                        escaped = False
+                    elif c == "\\":
+                        escaped = True
+                    elif c == '"':
+                        in_string = False
+                    continue
+
+                if c == '"':
+                    in_string = True
+                elif c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        closed_at = idx
+                        break
+
+            if closed_at is None:
+                # Object is still streaming — wait for more chunks.
+                self._scan_pos = obj_start
+                break
+
+            raw_obj = buf[obj_start : closed_at + 1]
+            pos = closed_at + 1
+            self._scan_pos = pos
+
+            try:
+                parsed = json.loads(raw_obj)
+            except json.JSONDecodeError:
+                continue
+
+            if not isinstance(parsed, dict):
+                continue
+
+            path = parsed.get("path")
+            content = parsed.get("content")
+            if path is None or content is None:
+                continue
+
+            clean_path = str(path).strip()
+            if not clean_path or clean_path in self._seen_paths:
+                continue
+
+            self._seen_paths.add(clean_path)
+            ready.append({"path": clean_path, "content": str(content)})
+
+        return ready

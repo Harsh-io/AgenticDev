@@ -24,7 +24,8 @@ AgenticDev is a web-based AI coding agent that turns natural-language developmen
 - **Multi-Agent LangGraph Pipeline** — Dedicated **Planner**, **Coder**, **Validator**, and **Reviewer** agents coordinated via a stateful `StateGraph`.
 - **Human-in-the-Loop Approval Gate** — Pause before coding begins to **approve**, **edit the plan**, **request a re-think with feedback**, or **reject** the run.
 - **Off-Topic Guardrail** — The Planner detects non-coding/off-topic prompts and exits cleanly without generating unnecessary code.
-- **Real-Time SSE Streaming** — FastAPI streams agent progress, approval prompts, generated files, validation results, and final summaries over Server-Sent Events (SSE).
+- **Real-Time SSE Streaming** — FastAPI streams agent progress, approval prompts, generated files (incrementally via LangChain `astream()` as each file object completes), validation results, and final summaries over Server-Sent Events (SSE).
+- **Automated Fix Loop** — Bounded auto-fix retries (`validator` / `reviewer` → `coder`, max 2 retries) with full file contents passed to the Reviewer and static checks across `.py`, `.js`, `.ts`, `.tsx`, `.jsx`, `.json`, `.css`, `.html`, and `.yaml`.
 - **Gemini Inference with Resilience** — Configured for `gemini-3.8-flash` by default with `gemini-3.5-flash-lite` fallback, configurable timeouts, and retries.
 - **Interactive Browser IDE** — React + Vite frontend with Monaco Editor, file explorer, agent activity timeline, console/changes view, and downloadable ZIP exports.
 - **In-Browser Execution** — Live project execution and preview powered by WebContainers (with fallback preview support).
@@ -44,7 +45,7 @@ The FastAPI server bridges the asynchronous LangGraph execution to the browser u
 
 The workflow is defined in [graph.py](./backend/langgraph_app/workflow/graph.py) as a compiled LangGraph `StateGraph`:
 
-![AgenticDev Agent Workflow Architecture](./docs/workflow.png)
+![AgenticDev Agent Workflow Architecture](./docs/workflow.jpg)
 
 ### Step-by-Step Breakdown
 
@@ -54,16 +55,17 @@ The workflow is defined in [graph.py](./backend/langgraph_app/workflow/graph.py)
    - Produces a structured implementation plan. If re-thinking, incorporates the previous plan, optional edits, and user feedback.
 2. **Plan Approval (`plan_approval_node`)**
    - Extracts planned files to create/modify and emits an `approval_required` SSE event.
-   - Waits asynchronously (`asyncio.Event`) for one of three human decisions:
+   - Waits asynchronously (`asyncio.Event`, bounded by `approval_timeout_seconds`, default `300s`) for one of three human decisions:
      - **Approve** (optionally with an `edited_plan`): forwards the final plan to the **Coder**.
      - **Re-think**: loops back to the **Planner** with feedback and increments the plan attempt counter.
      - **Reject** (or error/timeout): halts cleanly via `rejected_node` without generating files.
 3. **Coder (`coder_node`)**
-   - Implements the approved plan and parses the structured file output.
-   - Emits a `file_created` SSE event for every generated file so the editor updates in real time.
+   - Streams the implementation incrementally via LangChain `astream()` and `IncrementalFileExtractor`, emitting `file_created` SSE events as soon as each file finishes generating (deduplicated against the final `parse_coding_result()` pass).
+   - Supports **automated fix passes** when triggered by the Validator or Reviewer.
    - If the output is unparseable or an error occurs, generates a minimal fallback project so the run finishes explicitly.
 4. **Validator (`validator_node`)**
-   - Runs static inspection on generated files (paths, imports, configuration, entrypoints, and requirement coverage).
+   - Runs static checks (no LLM) on `.py`, `.js`/`.mjs`/`.cjs`, `.ts`/`.tsx`/`.jsx` (balanced delimiters + `tsc`/`eslint` when available), `.json`, `.css`, `.html`, and `.yml`/`.yaml`, plus path safety checks.
+   - If status is `FAILED` with errors and retries remain (max `2` auto-fix attempts), loops back to the **Coder** with exact error feedback.
    - Enforces strict status reporting:
 
    | Status | `passed` | Meaning |
@@ -74,7 +76,8 @@ The workflow is defined in [graph.py](./backend/langgraph_app/workflow/graph.py)
    | `ERROR` | `false` | Unexpected validator exception or invalid payload |
 
 5. **Reviewer (`reviewer_node`)**
-   - Evaluates the generated project against the original prompt, plan, and validation results, producing a final summary.
+   - Evaluates **full generated file contents** against the original prompt, approved plan, and validation results.
+   - If `approved: false` with non-empty `issues` and retries remain (max `2` auto-fix attempts), loops back to the **Coder** with review feedback; otherwise produces the final summary.
 6. **Completion (`end_node`)**
    - Emits `run_completed` with `ready_for_preview: true`, the generated project files, validation payload, and review summary.
 
@@ -171,7 +174,8 @@ Application defaults live in [config.yaml](./config.yaml) and can be overridden 
 | `workflow` | `framework` | `langgraph` | Agent orchestration framework |
 | `workflow` | `require_plan_approval` | `true` | Pause after planning for human review |
 | `workflow` | `require_build_approval` | `false` | Optional build approval flag |
-| `workflow` | `approval_timeout_seconds` | `300` | Max wait time for human approval |
+| `workflow` | `approval_timeout_seconds` | `300` | Max wait time for human approval (env: `APPROVAL_TIMEOUT_SECONDS`) |
+| `memory` *(env)* | `APPROVAL_TTL_SECONDS` / `SESSION_TTL_SECONDS` | `900` / `1800` | TTL for evicting resolved approvals, finished sessions, and run ownership entries |
 | `observability` | `provider` | `langsmith` | Tracing provider |
 | `observability` | `enabled` | `true` | Enabled automatically only if an API key is present |
 | `observability` | `project` | `agenticdev` | LangSmith project name |
@@ -267,7 +271,7 @@ AgenticDev/
 │       └── services/api.js          # REST, SSE, approval & memory API client
 ├── docs/
 │   ├── agenticdev-architecture.jpg  # System architecture & stack infographic
-│   └── workflow.png                 # Detailed LangGraph agent workflow diagram
+│   └── workflow.jpg                 # Detailed LangGraph agent workflow diagram
 ├── tests/                           # Backend unit & workflow tests
 ├── config.yaml                      # Default model, workflow & observability config
 ├── pyproject.toml                   # Python metadata, dependencies & uv config

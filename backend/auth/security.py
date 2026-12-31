@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from threading import Lock
+import time
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
@@ -41,7 +42,7 @@ _jwks_client: PyJWKClient | None = None
 _jwks_client_url: str | None = None
 
 _run_owners_lock = Lock()
-_run_owners: dict[str, str] = {}
+_run_owners: dict[str, tuple[str, float]] = {}
 
 _ASYMMETRIC_ALGORITHMS = ("ES256", "ES384", "RS256", "RS384")
 
@@ -199,13 +200,32 @@ async def get_current_user(
 def register_run_owner(run_id: str, user_id: str) -> None:
     """Record which authenticated user owns a workflow run."""
     with _run_owners_lock:
-        _run_owners[run_id] = user_id
+        _run_owners[run_id] = (user_id, time.time())
 
 
 def get_run_owner(run_id: str) -> str | None:
     """Look up the owner user_id of a workflow run, if known."""
     with _run_owners_lock:
-        return _run_owners.get(run_id)
+        entry = _run_owners.get(run_id)
+        return entry[0] if entry is not None else None
+
+
+def cleanup_expired_run_owners(ttl_seconds: int = 1800) -> int:
+    """Evict run ownership records older than `ttl_seconds`."""
+    if ttl_seconds <= 0:
+        return 0
+    now = time.time()
+    with _run_owners_lock:
+        expired = [
+            rid
+            for rid, (_, created_at) in _run_owners.items()
+            if (now - created_at) >= ttl_seconds
+        ]
+        for rid in expired:
+            _run_owners.pop(rid, None)
+    if expired:
+        logger.info("RUN OWNER CLEANUP | evicted=%d", len(expired))
+    return len(expired)
 
 
 def require_run_owner(run_id: str, user: AuthenticatedUser) -> None:

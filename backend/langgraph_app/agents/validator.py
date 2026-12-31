@@ -174,6 +174,94 @@ def _validate_css_braces(rel_path: str, content: str) -> str | None:
     return None
 
 
+def _validate_code_delimiters(rel_path: str, content: str) -> str | None:
+    """
+    Lightweight static syntax check for JS/JSX/TS/TSX files: verifies balanced
+    curly braces, parentheses, and square brackets outside strings and comments.
+    """
+    if not content.strip():
+        return f"Source file {rel_path} is empty."
+
+    pairs = {")": "(", "}": "{", "]": "["}
+    openers = set(pairs.values())
+    stack: list[str] = []
+
+    in_line_comment = False
+    in_block_comment = False
+    in_string: str | None = None
+    escaped = False
+    i = 0
+    n = len(content)
+
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ('"', "'", "`"):
+            in_string = ch
+            i += 1
+            continue
+
+        if ch in openers:
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack[-1] != pairs[ch]:
+                return f"Syntax error in {rel_path}: unmatched closing '{ch}'."
+            stack.pop()
+        i += 1
+
+    if stack:
+        return f"Syntax error in {rel_path}: unclosed '{stack[-1]}'."
+    return None
+
+
+def _has_eslint_config(base_dir: Path) -> bool:
+    candidates = (
+        "eslint.config.js",
+        "eslint.config.mjs",
+        "eslint.config.cjs",
+        ".eslintrc",
+        ".eslintrc.js",
+        ".eslintrc.cjs",
+        ".eslintrc.json",
+        ".eslintrc.yml",
+        ".eslintrc.yaml",
+    )
+    return any((base_dir / name).exists() for name in candidates)
+
+
 def _validate_html_references(
     rel_path: str,
     content: str,
@@ -246,6 +334,8 @@ def validate_generated_files(
 
     py_exec = python_executable or sys.executable
     node_exec = shutil.which("node")
+    tsc_exec = shutil.which("tsc")
+    eslint_exec = shutil.which("eslint")
 
     validated_files: list[str] = []
     errors: list[str] = []
@@ -393,6 +483,91 @@ def validate_generated_files(
                             errors.append(_format_subprocess_error(rel_path, proc))
                 elif not content.strip():
                     warnings.append(f"JavaScript file {rel_path} is empty.")
+
+            elif ext in (".ts", ".tsx", ".jsx"):
+                if not content.strip():
+                    errors.append(f"Source file {rel_path} is empty.")
+                else:
+                    delim_err = _validate_code_delimiters(rel_path, content)
+                    if delim_err:
+                        errors.append(delim_err)
+
+                    if ext in (".ts", ".tsx") and tsc_exec and not delim_err:
+                        try:
+                            tsc_cmd = (
+                                [tsc_exec, "--noEmit", "--skipLibCheck"]
+                                if (base_dir / "tsconfig.json").exists()
+                                else [
+                                    tsc_exec,
+                                    "--noEmit",
+                                    "--skipLibCheck",
+                                    "--jsx",
+                                    "react-jsx",
+                                    str(target_path),
+                                ]
+                            )
+                            proc = _run_subprocess(
+                                tsc_cmd,
+                                cwd=base_dir,
+                                timeout=timeout_seconds,
+                            )
+                        except FileNotFoundError:
+                            warnings.append(
+                                f"TypeScript compiler (tsc) unavailable; ran delimiter check only for {rel_path}."
+                            )
+                        except subprocess.TimeoutExpired as exc:
+                            err_msg = f"Validation timed out for {rel_path} after {timeout_seconds}s"
+                            return _make_validation_result(
+                                status=STATUS_ERROR,
+                                validated_files=validated_files,
+                                errors=[err_msg],
+                                reason=err_msg,
+                                stdout=str(exc.stdout or ""),
+                                stderr=str(exc.stderr or ""),
+                            )
+                        else:
+                            if proc.stdout:
+                                stdout_parts.append(proc.stdout.strip())
+                            if proc.stderr:
+                                stderr_parts.append(proc.stderr.strip())
+                            last_exit_code = proc.returncode
+                            if proc.returncode != 0:
+                                errors.append(_format_subprocess_error(rel_path, proc))
+                    elif ext in (".ts", ".tsx") and not tsc_exec:
+                        warnings.append(
+                            f"TypeScript compiler (tsc) unavailable; ran static delimiter check for {rel_path}."
+                        )
+                    elif ext == ".jsx" and not eslint_exec:
+                        warnings.append(
+                            f"ESLint unavailable; ran static delimiter check for {rel_path}."
+                        )
+
+                    if eslint_exec and _has_eslint_config(base_dir) and not delim_err:
+                        try:
+                            proc = _run_subprocess(
+                                [eslint_exec, "--no-color", str(target_path)],
+                                cwd=base_dir,
+                                timeout=timeout_seconds,
+                            )
+                        except FileNotFoundError:
+                            warnings.append(f"ESLint unavailable; skipped lint check for {rel_path}.")
+                        except subprocess.TimeoutExpired as exc:
+                            err_msg = f"Validation timed out for {rel_path} after {timeout_seconds}s"
+                            return _make_validation_result(
+                                status=STATUS_ERROR,
+                                validated_files=validated_files,
+                                errors=[err_msg],
+                                reason=err_msg,
+                                stdout=str(exc.stdout or ""),
+                                stderr=str(exc.stderr or ""),
+                            )
+                        else:
+                            if proc.stdout:
+                                stdout_parts.append(proc.stdout.strip())
+                            if proc.stderr:
+                                stderr_parts.append(proc.stderr.strip())
+                            if proc.returncode != 0:
+                                errors.append(_format_subprocess_error(rel_path, proc))
 
             elif ext in (".yml", ".yaml"):
                 try:

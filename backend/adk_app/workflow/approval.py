@@ -76,6 +76,59 @@ _pending_approvals: dict[
 ] = {}
 
 
+def _parse_iso_ts(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+_last_cleanup_ts: float = 0.0
+_CLEANUP_MIN_INTERVAL_SECONDS = 60.0
+
+
+def cleanup_expired_approvals(
+    ttl_seconds: int = 900,
+    *,
+    force: bool = False,
+) -> int:
+    """
+    Remove resolved/timed-out approvals older than `ttl_seconds` (or any
+    abandoned pending entry older than 2x `ttl_seconds`).
+    Returns the number of evicted entries.
+    """
+    global _last_cleanup_ts
+    if ttl_seconds <= 0:
+        return 0
+
+    now_ts = datetime.now(timezone.utc).timestamp()
+    if not force and (now_ts - _last_cleanup_ts) < _CLEANUP_MIN_INTERVAL_SECONDS:
+        return 0
+    _last_cleanup_ts = now_ts
+
+    expired_keys: list[str] = []
+
+    for key, req in list(_pending_approvals.items()):
+        if req.status != "pending":
+            ref_ts = _parse_iso_ts(req.resolved_at) or _parse_iso_ts(req.created_at)
+            if ref_ts is not None and (now_ts - ref_ts) >= ttl_seconds:
+                expired_keys.append(key)
+        else:
+            created_ts = _parse_iso_ts(req.created_at)
+            if created_ts is not None and (now_ts - created_ts) >= ttl_seconds * 2:
+                expired_keys.append(key)
+
+    for key in expired_keys:
+        _pending_approvals.pop(key, None)
+
+    if expired_keys:
+        logger.info("APPROVAL CLEANUP | evicted=%d", len(expired_keys))
+
+    return len(expired_keys)
+
+
 # ============================================================
 # CREATE APPROVAL
 # ============================================================
@@ -86,6 +139,8 @@ def create_approval(
     approval_type: str,
     message: str,
 ) -> ApprovalRequest:
+
+    cleanup_expired_approvals()
 
     approval = ApprovalRequest(
         run_id=run_id,
@@ -135,6 +190,8 @@ def get_approval(
     run_id: str,
     approval_type: str,
 ) -> ApprovalRequest | None:
+
+    cleanup_expired_approvals()
 
     return _pending_approvals.get(
         make_key(
