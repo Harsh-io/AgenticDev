@@ -1,5 +1,5 @@
 import Editor from "@monaco-editor/react";
-import { Check, Code2, Copy, FileCode, WrapText } from "lucide-react";
+import { Check, Copy, FileCode, WrapText, X } from "lucide-react";
 import { useState } from "react";
 
 function getLanguage(path) {
@@ -49,22 +49,18 @@ export default function CodeEditor({
                 <span className="tab-badge-dot" />
                 <span title={path}>{fileName}</span>
                 {openFiles.length > 1 && (
-                  <span
-                    style={{
-                      marginLeft: 4,
-                      fontSize: "13px",
-                      fontWeight: 700,
-                      opacity: 0.7,
-                      cursor: "pointer",
-                    }}
+                  <button
+                    type="button"
+                    className="editor-tab-close"
+                    aria-label={`Close ${fileName}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onCloseTab(path);
                     }}
                     title="Close Tab"
                   >
-                    ×
-                  </span>
+                    <X size={12} />
+                  </button>
                 )}
               </div>
             );
@@ -75,20 +71,20 @@ export default function CodeEditor({
           {file && (
             <>
               <button
-                className={`icon-btn ${wrapLines ? "active" : ""}`}
+                type="button"
+                className={`icon-btn editor-tool-btn ${wrapLines ? "active" : ""}`}
                 onClick={() => setWrapLines((w) => !w)}
                 title={wrapLines ? "Disable Word Wrap (Enable Horizontal Scroll)" : "Enable Word Wrap"}
-                style={{ width: "auto", padding: "0 6px", gap: 4, fontSize: "var(--font-2xs)" }}
               >
                 <WrapText size={12} />
-                <span>{wrapLines ? "Wrap: On" : "Wrap: Off"}</span>
+                <span>{wrapLines ? "Wrap" : "No wrap"}</span>
               </button>
 
               <button
-                className="icon-btn"
+                type="button"
+                className="icon-btn editor-tool-btn"
                 onClick={copyCode}
                 title="Copy Code"
-                style={{ width: "auto", padding: "0 6px", gap: 4, fontSize: "var(--font-2xs)" }}
               >
                 {copied ? <Check size={12} color="var(--success-color)" /> : <Copy size={12} />}
                 <span>{copied ? "Copied" : "Copy"}</span>

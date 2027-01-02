@@ -3,6 +3,29 @@ import React, { useState } from "react";
 
 import { useAuth } from "../context/AuthContext";
 
+const PIPELINE_STEPS = [
+  {
+    num: "01",
+    title: "Plan with context",
+    desc: "Drafts a concrete file roadmap and checks prompt scope before coding.",
+  },
+  {
+    num: "02",
+    title: "Approve or edit",
+    desc: "Review, edit inline, request a re-think, or stop before any file is written.",
+  },
+  {
+    num: "03",
+    title: "Stream & validate",
+    desc: "Streams files live with static checks, DOM ID verification, and auto-fix retries.",
+  },
+  {
+    num: "04",
+    title: "Preview & persist",
+    desc: "Runs in-browser with WebContainers and syncs every file to your account.",
+  },
+];
+
 export default function AuthPage() {
   const {
     signInWithEmail,
@@ -86,324 +109,205 @@ export default function AuthPage() {
   const displayError = localError || authError;
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "24px",
-        background: "var(--bg-app)",
-        fontFamily: "var(--font-sans)",
-      }}
-    >
-      <div
-        style={{
-          width: "100%",
-          maxWidth: "420px",
-          padding: "32px",
-          borderRadius: "var(--radius-lg)",
-          background: "var(--bg-panel)",
-          backdropFilter: "var(--glass-blur)",
-          border: "1px solid var(--border-color)",
-          boxShadow: "var(--shadow-lg)",
-          color: "var(--text-primary)",
-        }}
-      >
-        {/* Brand */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "10px",
-            marginBottom: "8px",
-          }}
-        >
+    <div className="auth-page">
+      {/* Left: Brand & Product Positioning */}
+      <aside className="auth-showcase">
+        <div className="brand-badge">
           <div className="brand-icon">
-            <Sparkles size={16} />
+            <Sparkles size={14} />
           </div>
-          <span style={{ fontSize: "20px", fontWeight: 700 }}>AgenticDev</span>
+          <span>AgenticDev</span>
           <span className="brand-tag">IDE</span>
         </div>
 
-        <p
-          style={{
-            textAlign: "center",
-            color: "var(--text-muted)",
-            fontSize: "var(--font-sm)",
-            marginBottom: "24px",
-          }}
-        >
-          {mode === "login"
-            ? "Sign in to access your AI workspaces and run history."
-            : "Create an account to save projects and run history."}
-        </p>
+        <div className="auth-showcase-body">
+          <h1 className="auth-display-title">
+            Ship web apps from prompt to live preview.
+          </h1>
+          <p className="auth-display-copy">
+            An AI coding workspace where every plan is reviewable, every file streams live, and static checks catch bugs before you hit run.
+          </p>
 
-        {/* Mode toggle */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: "6px",
-            padding: "4px",
-            borderRadius: "var(--radius-md)",
-            background: "var(--bg-surface)",
-            border: "1px solid var(--border-subtle)",
-            marginBottom: "20px",
-          }}
-        >
-          {["login", "signup"].map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => switchMode(tab)}
-              style={{
-                padding: "8px 12px",
-                borderRadius: "var(--radius-sm)",
-                border: "none",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: "var(--font-sm)",
-                background:
-                  mode === tab ? "var(--accent-primary)" : "transparent",
-                color: mode === tab ? "#ffffff" : "var(--text-secondary)",
-                transition: "all 0.15s ease",
-              }}
-            >
-              {tab === "login" ? "Sign In" : "Sign Up"}
-            </button>
-          ))}
+          <div className="auth-pipeline-list">
+            {PIPELINE_STEPS.map((step) => (
+              <div key={step.num} className="auth-pipeline-row">
+                <span className="auth-pipeline-num">{step.num}</span>
+                <div>
+                  <strong>{step.title}</strong>
+                  <span>{step.desc}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
 
-        {displayError && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: "8px",
-              padding: "10px 12px",
-              borderRadius: "var(--radius-sm)",
-              background: "var(--error-bg)",
-              color: "var(--error-color)",
-              fontSize: "var(--font-xs)",
-              marginBottom: "16px",
-              lineHeight: 1.45,
-            }}
-          >
-            <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{displayError}</span>
-          </div>
-        )}
+        <div className="auth-showcase-foot">
+          <span>Supabase Auth &amp; PostgreSQL RLS</span>
+          <span>LangGraph multi-agent pipeline</span>
+          <span>WebContainers runtime</span>
+        </div>
+      </aside>
 
-        {notice && (
-          <div
-            role="status"
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: "8px",
-              padding: "10px 12px",
-              borderRadius: "var(--radius-sm)",
-              background: "var(--success-bg)",
-              color: "var(--success-color)",
-              fontSize: "var(--font-xs)",
-              marginBottom: "16px",
-              lineHeight: 1.45,
-            }}
-          >
-            <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{notice}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "var(--font-xs)", fontWeight: 600, color: "var(--text-secondary)" }}>
-            Email
-            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-              <Mail
-                size={15}
-                style={{
-                  position: "absolute",
-                  left: "12px",
-                  color: "var(--text-muted)",
-                  pointerEvents: "none",
-                }}
-              />
-              <input
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                disabled={submitting || oauthLoading || !isSupabaseConfigured}
-                style={{
-                  width: "100%",
-                  padding: "10px 12px 10px 36px",
-                  borderRadius: "var(--radius-sm)",
-                  border: "1px solid var(--border-color)",
-                  background: "var(--bg-surface)",
-                  color: "var(--text-primary)",
-                  fontSize: "var(--font-sm)",
-                  outline: "none",
-                }}
-                required
-              />
+      {/* Right: Auth Form */}
+      <main className="auth-form-side">
+        <div className="auth-card">
+          <div className="auth-mobile-brand brand-badge">
+            <div className="brand-icon">
+              <Sparkles size={14} />
             </div>
-          </label>
+            <span>AgenticDev</span>
+            <span className="brand-tag">IDE</span>
+          </div>
 
-          <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "var(--font-xs)", fontWeight: 600, color: "var(--text-secondary)" }}>
-            Password
-            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-              <Lock
-                size={15}
-                style={{
-                  position: "absolute",
-                  left: "12px",
-                  color: "var(--text-muted)",
-                  pointerEvents: "none",
-                }}
-              />
-              <input
-                type="password"
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                disabled={submitting || oauthLoading || !isSupabaseConfigured}
-                style={{
-                  width: "100%",
-                  padding: "10px 12px 10px 36px",
-                  borderRadius: "var(--radius-sm)",
-                  border: "1px solid var(--border-color)",
-                  background: "var(--bg-surface)",
-                  color: "var(--text-primary)",
-                  fontSize: "var(--font-sm)",
-                  outline: "none",
-                }}
-                required
-              />
+          <h2 className="auth-card-title">
+            {mode === "login" ? "Welcome back" : "Create your account"}
+          </h2>
+          <p className="auth-card-subtitle">
+            {mode === "login"
+              ? "Sign in to open your projects and run history."
+              : "Start building and saving AI-assisted workspaces."}
+          </p>
+
+          <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
+            {[
+              { id: "login", label: "Sign in" },
+              { id: "signup", label: "Sign up" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={mode === tab.id}
+                className={`auth-tab ${mode === tab.id ? "active" : ""}`}
+                onClick={() => switchMode(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {displayError && (
+            <div role="alert" className="inline-alert error" style={{ marginBottom: 14 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{displayError}</span>
             </div>
-          </label>
+          )}
 
-          {mode === "signup" && (
-            <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "var(--font-xs)", fontWeight: 600, color: "var(--text-secondary)" }}>
-              Confirm Password
-              <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                <Lock
-                  size={15}
-                  style={{
-                    position: "absolute",
-                    left: "12px",
-                    color: "var(--text-muted)",
-                    pointerEvents: "none",
-                  }}
-                />
+          {notice && (
+            <div role="status" className="inline-alert success" style={{ marginBottom: 14 }}>
+              <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{notice}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="auth-form">
+            <label className="auth-field">
+              Email address
+              <div className="auth-input-wrap">
+                <Mail size={15} className="auth-input-icon" />
                 <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
+                  type="email"
+                  autoComplete="email"
+                  className="text-input"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
                   disabled={submitting || oauthLoading || !isSupabaseConfigured}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px 10px 36px",
-                    borderRadius: "var(--radius-sm)",
-                    border: "1px solid var(--border-color)",
-                    background: "var(--bg-surface)",
-                    color: "var(--text-primary)",
-                    fontSize: "var(--font-sm)",
-                    outline: "none",
-                  }}
                   required
                 />
               </div>
             </label>
-          )}
+
+            <label className="auth-field">
+              Password
+              <div className="auth-input-wrap">
+                <Lock size={15} className="auth-input-icon" />
+                <input
+                  type="password"
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  className="text-input"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  disabled={submitting || oauthLoading || !isSupabaseConfigured}
+                  required
+                />
+              </div>
+            </label>
+
+            {mode === "signup" && (
+              <label className="auth-field">
+                Confirm password
+                <div className="auth-input-wrap">
+                  <Lock size={15} className="auth-input-icon" />
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    className="text-input"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Repeat password"
+                    disabled={submitting || oauthLoading || !isSupabaseConfigured}
+                    required
+                  />
+                </div>
+              </label>
+            )}
+
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={submitting || oauthLoading || !isSupabaseConfigured}
+              style={{ width: "100%", marginTop: 4 }}
+            >
+              {submitting && <Loader2 size={15} className="spin" />}
+              <span>
+                {mode === "login"
+                  ? submitting
+                    ? "Signing in..."
+                    : "Sign in"
+                  : submitting
+                    ? "Creating account..."
+                    : "Create account"}
+              </span>
+            </button>
+          </form>
+
+          <div className="auth-divider">or continue with</div>
 
           <button
-            type="submit"
-            className="btn-primary"
+            type="button"
+            className="btn-secondary"
+            onClick={handleGoogle}
             disabled={submitting || oauthLoading || !isSupabaseConfigured}
-            style={{
-              width: "100%",
-              justifyContent: "center",
-              padding: "10px 16px",
-              marginTop: "4px",
-              fontSize: "var(--font-sm)",
-            }}
+            style={{ width: "100%", fontWeight: 600 }}
           >
-            {submitting && <Loader2 size={15} className="spin" />}
-            <span>
-              {mode === "login"
-                ? submitting
-                  ? "Signing in..."
-                  : "Sign In"
-                : submitting
-                  ? "Creating account..."
-                  : "Create Account"}
-            </span>
+            {oauthLoading ? (
+              <Loader2 size={15} className="spin" />
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                />
+              </svg>
+            )}
+            <span>{oauthLoading ? "Redirecting to Google..." : "Google"}</span>
           </button>
-        </form>
-
-        {/* Divider */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "12px",
-            margin: "20px 0",
-            color: "var(--text-muted)",
-            fontSize: "var(--font-xs)",
-          }}
-        >
-          <span style={{ flex: 1, height: "1px", background: "var(--border-subtle)" }} />
-          <span>OR</span>
-          <span style={{ flex: 1, height: "1px", background: "var(--border-subtle)" }} />
         </div>
-
-        {/* Google OAuth */}
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={handleGoogle}
-          disabled={submitting || oauthLoading || !isSupabaseConfigured}
-          style={{
-            width: "100%",
-            justifyContent: "center",
-            padding: "10px 16px",
-            gap: "10px",
-            fontSize: "var(--font-sm)",
-            fontWeight: 600,
-          }}
-        >
-          {oauthLoading ? (
-            <Loader2 size={15} className="spin" />
-          ) : (
-            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-              />
-            </svg>
-          )}
-          <span>{oauthLoading ? "Redirecting to Google..." : "Continue with Google"}</span>
-        </button>
-      </div>
+      </main>
     </div>
   );
 }

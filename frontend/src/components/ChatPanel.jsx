@@ -59,25 +59,17 @@ export default function ChatPanel({
   const isEditedPlanEmpty = hasPlanText && !editedPlan.trim();
 
   return (
-    <div
-      className="subpanel"
-      style={{
-        height: "100%",
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
+    <div className="subpanel">
       <div className="panel-header">
         <div className="panel-header-left">
           <span className="panel-title">
-            <MessageSquare size={14} />
+            <MessageSquare size={14} color="var(--accent-primary)" />
             AI Engineer
           </span>
         </div>
 
         <button
-          className="icon-button"
+          className="approval-mini-btn"
           onClick={onClearChat}
           title="Clear chat"
           type="button"
@@ -86,130 +78,42 @@ export default function ChatPanel({
         </button>
       </div>
 
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          padding: 14,
-        }}
-      >
+      <div className="chat-messages-scroll">
         {messages.map((message) => (
           <div
             key={message.id}
-            style={{
-              marginBottom: 14,
-              display: "flex",
-              flexDirection: "column",
-              alignItems:
-                message.sender === "user"
-                  ? "flex-end"
-                  : "flex-start",
-            }}
+            className={`chat-row ${message.sender === "user" ? "user" : "assistant"}`}
           >
-            <div
-              style={{
-                maxWidth: "90%",
-                padding: "10px 12px",
-                borderRadius: 12,
-                background:
-                  message.sender === "user"
-                    ? "var(--purple-color)"
-                    : "var(--panel-bg)",
-                border:
-                  message.sender === "assistant"
-                    ? "1px solid var(--border-color)"
-                    : "none",
-                whiteSpace: "pre-wrap",
-                fontSize: 13,
-                lineHeight: 1.5,
-              }}
-            >
-              {message.content}
-            </div>
+            <div className="chat-msg-bubble">{message.content}</div>
 
-            {message.modifiedFiles &&
-              message.modifiedFiles.length > 0 && (
-                <div
-                  style={{
-                    marginTop: 6,
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 5,
-                    maxWidth: "90%",
-                  }}
-                >
-                  {message.modifiedFiles.map((file) => (
-                    <button
-                      key={file}
-                      type="button"
-                      onClick={() => onSelectFile?.(file)}
-                      style={{
-                        fontSize: 10,
-                        padding: "3px 7px",
-                        borderRadius: 5,
-                        cursor: "pointer",
-                        background:
-                          "var(--surface-color)",
-                        border:
-                          "1px solid var(--border-color)",
-                        color:
-                          "var(--text-secondary)",
-                      }}
-                    >
-                      {file}
-                    </button>
-                  ))}
-                </div>
-              )}
+            {message.modifiedFiles && message.modifiedFiles.length > 0 && (
+              <div className="chat-file-chips">
+                {message.modifiedFiles.map((file) => (
+                  <button
+                    key={file}
+                    type="button"
+                    className="chat-file-chip"
+                    onClick={() => onSelectFile?.(file)}
+                  >
+                    {file}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ))}
 
         {running && !approval && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              fontSize: 12,
-              color: "var(--text-secondary)",
-              padding: "8px 4px",
-            }}
-          >
-            <Loader2
-              size={14}
-              className="spin"
-            />
+          <div className="chat-status-line">
+            <Loader2 size={14} className="spin" color="var(--accent-primary)" />
             AI is analyzing and coding...
           </div>
         )}
 
         {approval && (
-          <div
-            style={{
-              marginTop: 12,
-              border: "1px solid var(--purple-color)",
-              borderRadius: 12,
-              padding: 14,
-              background:
-                "color-mix(in srgb, var(--purple-color) 8%, var(--panel-bg))",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                fontWeight: 700,
-                fontSize: 13,
-                marginBottom: 8,
-              }}
-            >
-              <CircleAlert
-                size={16}
-                color="var(--purple-color)"
-              />
-
+          <div className="approval-card">
+            <div className="approval-card-header">
+              <CircleAlert size={15} color="var(--accent-primary)" />
               {isPlanApproval
                 ? "Plan approval required"
                 : isBuildApproval
@@ -217,76 +121,26 @@ export default function ChatPanel({
                   : "Your approval is required"}
             </div>
 
-            <div
-              style={{
-                fontSize: 12,
-                lineHeight: 1.5,
-                color: "var(--text-secondary)",
-                marginBottom: 12,
-                whiteSpace: "pre-wrap",
-              }}
-            >
-              {approval.message}
-            </div>
+            <div className="approval-card-message">{approval.message}</div>
 
             {hasPlanText && (
-              <div style={{ marginBottom: 10 }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    marginBottom: 6,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontSize: 11,
-                      fontWeight: 700,
-                      color: "var(--text-secondary)",
-                    }}
-                  >
+              <div className="approval-section">
+                <div className="approval-section-head">
+                  <div className="approval-section-label">
                     <span>Implementation Plan</span>
                     {isPlanModified && (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          padding: "1px 6px",
-                          borderRadius: 999,
-                          background:
-                            "color-mix(in srgb, var(--purple-color) 20%, transparent)",
-                          color: "var(--purple-color)",
-                          fontWeight: 600,
-                        }}
-                      >
-                        Edited
-                      </span>
+                      <span className="status-badge success">Edited</span>
                     )}
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div className="preview-device-group">
                     {isPlanModified && (
                       <button
                         type="button"
+                        className="approval-mini-btn"
                         disabled={approvalLoading}
                         onClick={() => setEditedPlan(originalPlan)}
                         title="Reset to original planner output"
-                        style={{
-                          fontSize: 10,
-                          padding: "3px 7px",
-                          borderRadius: 6,
-                          cursor: approvalLoading ? "default" : "pointer",
-                          background: "var(--surface-color)",
-                          border: "1px solid var(--border-color)",
-                          color: "var(--text-secondary)",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                        }}
                       >
                         <RotateCcw size={11} />
                         Reset
@@ -295,25 +149,9 @@ export default function ChatPanel({
 
                     <button
                       type="button"
+                      className={`approval-mini-btn ${isEditingPlan ? "active" : ""}`}
                       disabled={approvalLoading}
                       onClick={() => setIsEditingPlan((v) => !v)}
-                      style={{
-                        fontSize: 10,
-                        padding: "3px 8px",
-                        borderRadius: 6,
-                        cursor: approvalLoading ? "default" : "pointer",
-                        background: isEditingPlan
-                          ? "var(--purple-color)"
-                          : "var(--surface-color)",
-                        border: isEditingPlan
-                          ? "1px solid var(--purple-color)"
-                          : "1px solid var(--border-color)",
-                        color: isEditingPlan ? "#fff" : "var(--text-primary)",
-                        fontWeight: 600,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 4,
-                      }}
                     >
                       {isEditingPlan ? (
                         <>
@@ -334,98 +172,32 @@ export default function ChatPanel({
                   <div>
                     <textarea
                       aria-label="Edit implementation plan"
+                      className={`approval-plan-textarea ${isEditedPlanEmpty ? "error" : ""}`}
                       value={editedPlan}
                       disabled={approvalLoading}
                       onChange={(e) => setEditedPlan(e.target.value)}
                       rows={9}
-                      style={{
-                        width: "100%",
-                        boxSizing: "border-box",
-                        fontSize: 11,
-                        lineHeight: 1.5,
-                        padding: "8px 10px",
-                        borderRadius: 6,
-                        background: "var(--surface-color)",
-                        border: isEditedPlanEmpty
-                          ? "1px solid var(--error-color, #ef4444)"
-                          : "1px solid var(--purple-color)",
-                        color: "var(--text-primary)",
-                        fontFamily: "inherit",
-                        resize: "vertical",
-                        outline: "none",
-                      }}
                     />
                     {isEditedPlanEmpty && (
-                      <div
-                        style={{
-                          marginTop: 4,
-                          fontSize: 10,
-                          color: "var(--error-color, #ef4444)",
-                        }}
-                      >
+                      <div className="approval-error-text">
                         Plan cannot be empty when approving.
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div
-                    style={{
-                      fontSize: 11,
-                      lineHeight: 1.5,
-                      padding: "8px 10px",
-                      borderRadius: 6,
-                      background: "var(--surface-color)",
-                      border: "1px solid var(--border-color)",
-                      maxHeight: 160,
-                      overflowY: "auto",
-                      whiteSpace: "pre-wrap",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    {editedPlan}
-                  </div>
+                  <div className="approval-plan-view">{editedPlan}</div>
                 )}
               </div>
             )}
 
-
-            {Array.isArray(
-              approval.data?.files_to_create
-            ) && (
-              <div style={{ marginBottom: 10 }}>
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    marginBottom: 5,
-                  }}
-                >
+            {Array.isArray(approval.data?.files_to_create) && (
+              <div className="approval-section">
+                <div className="approval-section-label" style={{ marginBottom: 5 }}>
                   Files to create
                 </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 5,
-                  }}
-                >
-                  {(
-                    approval.data
-                      ?.files_to_create
-                  ).map((file) => (
-                    <span
-                      key={file}
-                      style={{
-                        fontSize: 10,
-                        padding: "3px 7px",
-                        borderRadius: 5,
-                        background:
-                          "var(--surface-color)",
-                        border:
-                          "1px solid var(--border-color)",
-                      }}
-                    >
+                <div className="approval-chip-list">
+                  {approval.data.files_to_create.map((file) => (
+                    <span key={file} className="approval-file-tag">
                       {file}
                     </span>
                   ))}
@@ -433,43 +205,14 @@ export default function ChatPanel({
               </div>
             )}
 
-            {Array.isArray(
-              approval.data?.files_to_modify
-            ) && (
-              <div style={{ marginBottom: 12 }}>
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    marginBottom: 5,
-                  }}
-                >
+            {Array.isArray(approval.data?.files_to_modify) && (
+              <div className="approval-section" style={{ marginBottom: 12 }}>
+                <div className="approval-section-label" style={{ marginBottom: 5 }}>
                   Files to modify
                 </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 5,
-                  }}
-                >
-                  {(
-                    approval.data
-                      ?.files_to_modify
-                  ).map((file) => (
-                    <span
-                      key={file}
-                      style={{
-                        fontSize: 10,
-                        padding: "3px 7px",
-                        borderRadius: 5,
-                        background:
-                          "var(--surface-color)",
-                        border:
-                          "1px solid var(--border-color)",
-                      }}
-                    >
+                <div className="approval-chip-list">
+                  {approval.data.files_to_modify.map((file) => (
+                    <span key={file} className="approval-file-tag">
                       {file}
                     </span>
                   ))}
@@ -478,36 +221,22 @@ export default function ChatPanel({
             )}
 
             {isPlanApproval && (
-              <div style={{ marginBottom: 10 }}>
+              <div className="approval-section">
                 <input
                   type="text"
+                  className="text-input"
                   value={approvalFeedback}
                   disabled={approvalLoading}
                   onChange={(e) => setApprovalFeedback(e.target.value)}
                   placeholder="Optional feedback, re-think guidance, or rejection reason..."
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    fontSize: 11,
-                    padding: "6px 9px",
-                    borderRadius: 6,
-                    background: "var(--surface-color)",
-                    border: "1px solid var(--border-color)",
-                    color: "var(--text-primary)",
-                    outline: "none",
-                  }}
                 />
               </div>
             )}
 
-            <div
-              style={{
-                display: "flex",
-                gap: 8,
-              }}
-            >
+            <div className="approval-actions">
               <button
                 type="button"
+                className="btn-primary"
                 disabled={approvalLoading || isEditedPlanEmpty}
                 onClick={() =>
                   onApproval?.(
@@ -516,39 +245,12 @@ export default function ChatPanel({
                     isPlanModified ? editedPlan.trim() : null
                   )
                 }
-                style={{
-                  flex: 1,
-                  border: "none",
-                  borderRadius: 8,
-                  padding: "9px 10px",
-                  cursor:
-                    approvalLoading || isEditedPlanEmpty
-                      ? "default"
-                      : "pointer",
-                  background:
-                    "var(--purple-color)",
-                  color: "#fff",
-                  fontWeight: 700,
-                  fontSize: 12,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                  opacity:
-                    approvalLoading || isEditedPlanEmpty
-                      ? 0.6
-                      : 1,
-                }}
               >
                 {approvalLoading ? (
-                  <Loader2
-                    size={13}
-                    className="spin"
-                  />
+                  <Loader2 size={13} className="spin" />
                 ) : (
                   <Check size={13} />
                 )}
-
                 {isPlanApproval
                   ? isPlanModified
                     ? "Save Plan & Build"
@@ -559,6 +261,7 @@ export default function ChatPanel({
               {isPlanApproval && (
                 <button
                   type="button"
+                  className="btn-secondary"
                   disabled={approvalLoading}
                   onClick={() =>
                     onApproval?.(
@@ -569,28 +272,15 @@ export default function ChatPanel({
                     )
                   }
                   title="Ask the Planner to re-think your request and generate a better plan"
-                  style={{
-                    padding: "9px 11px",
-                    borderRadius: 8,
-                    cursor: approvalLoading ? "default" : "pointer",
-                    background: "var(--surface-color)",
-                    border: "1px solid var(--purple-color)",
-                    color: "var(--purple-color)",
-                    fontWeight: 600,
-                    fontSize: 12,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 5,
-                    opacity: approvalLoading ? 0.6 : 1,
-                  }}
                 >
                   <RefreshCw size={13} />
-                  Re-think Plan
+                  Re-think
                 </button>
               )}
 
               <button
                 type="button"
+                className="btn-secondary"
                 disabled={approvalLoading}
                 onClick={() =>
                   onApproval?.(
@@ -599,24 +289,6 @@ export default function ChatPanel({
                     isPlanModified ? editedPlan.trim() : null
                   )
                 }
-                style={{
-                  padding: "9px 12px",
-                  borderRadius: 8,
-                  cursor: approvalLoading
-                    ? "default"
-                    : "pointer",
-                  background:
-                    "var(--surface-color)",
-                  border:
-                    "1px solid var(--border-color)",
-                  color:
-                    "var(--text-secondary)",
-                  fontWeight: 600,
-                  fontSize: 12,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 5,
-                }}
               >
                 <X size={13} />
                 Reject
@@ -626,30 +298,16 @@ export default function ChatPanel({
         )}
       </div>
 
-      <div
-        style={{
-          borderTop:
-            "1px solid var(--border-color)",
-          padding: 10,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-          }}
-        >
+      <div className="chat-composer">
+        <div className="chat-composer-row">
           <input
+            className="text-input"
+            aria-label="Prompt AI Engineer"
             value={input}
             disabled={running || !!approval}
-            onChange={(e) =>
-              setInput(e.target.value)
-            }
+            onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey
-              ) {
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 submit();
               }
@@ -659,44 +317,14 @@ export default function ChatPanel({
                 ? "Waiting for your approval..."
                 : "Tell the AI what to build..."
             }
-            style={{
-              flex: 1,
-              minWidth: 0,
-              border:
-                "1px solid var(--border-color)",
-              borderRadius: 8,
-              padding: "9px 10px",
-              background:
-                "var(--surface-color)",
-              color: "var(--text-primary)",
-              outline: "none",
-              fontSize: 12,
-            }}
           />
 
           <button
             type="button"
-            disabled={
-              running ||
-              !!approval ||
-              !input.trim()
-            }
+            className="btn-primary chat-send-btn"
+            aria-label="Send prompt"
+            disabled={running || !!approval || !input.trim()}
             onClick={submit}
-            style={{
-              width: 38,
-              border: "none",
-              borderRadius: 8,
-              background:
-                "var(--purple-color)",
-              color: "#fff",
-              cursor: "pointer",
-              opacity:
-                running ||
-                !!approval ||
-                !input.trim()
-                  ? 0.5
-                  : 1,
-            }}
           >
             <ChevronRight size={17} />
           </button>

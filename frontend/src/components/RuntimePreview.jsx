@@ -101,87 +101,57 @@ export default function RuntimePreview({
         </div>
 
         {/* DEVICE SWITCHER */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 3,
-          }}
-        >
+        <div className="preview-device-group">
           <button
-            className={`icon-btn ${
-              device === "desktop"
-                ? "active"
-                : ""
-            }`}
+            type="button"
+            className={`icon-btn ${device === "desktop" ? "active" : ""}`}
             title="Desktop View"
-            onClick={() =>
-              setDevice("desktop")
-            }
+            aria-label="Desktop View"
+            onClick={() => setDevice("desktop")}
           >
             <Monitor size={14} />
           </button>
 
           <button
-            className={`icon-btn ${
-              device === "tablet"
-                ? "active"
-                : ""
-            }`}
+            type="button"
+            className={`icon-btn ${device === "tablet" ? "active" : ""}`}
             title="Tablet View (768px)"
-            onClick={() =>
-              setDevice("tablet")
-            }
+            aria-label="Tablet View"
+            onClick={() => setDevice("tablet")}
           >
             <Tablet size={14} />
           </button>
 
           <button
-            className={`icon-btn ${
-              device === "mobile"
-                ? "active"
-                : ""
-            }`}
+            type="button"
+            className={`icon-btn ${device === "mobile" ? "active" : ""}`}
             title="Mobile View (375px)"
-            onClick={() =>
-              setDevice("mobile")
-            }
+            aria-label="Mobile View"
+            onClick={() => setDevice("mobile")}
           >
             <Smartphone size={14} />
           </button>
         </div>
 
         {/* ACTIONS */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 3,
-            marginLeft: 4,
-          }}
-        >
-          {/* REFRESH */}
+        <div className="preview-action-group">
           <button
+            type="button"
             className="icon-btn"
             title="Reload Preview"
+            aria-label="Reload Preview"
             onClick={onRefresh}
             disabled={!hasPreview}
           >
-            <RotateCw
-              size={13}
-              className={
-                loading
-                  ? "spin"
-                  : undefined
-              }
-            />
+            <RotateCw size={13} className={loading ? "spin" : undefined} />
           </button>
 
-          {/* OPEN IN NEW TAB */}
           {url && (
             <button
+              type="button"
               className="icon-btn"
               title="Open Generated App in New Tab"
+              aria-label="Open Generated App in New Tab"
               onClick={handleOpenNewTab}
             >
               <ExternalLink size={13} />
@@ -211,38 +181,9 @@ export default function RuntimePreview({
         ==================================================== */}
 
         {showLoadingOverlay && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              background:
-                "rgba(0, 0, 0, 0.5)",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 10,
-              zIndex: 10,
-              color: "#ffffff",
-              backdropFilter:
-                "blur(2px)",
-            }}
-          >
-            <Loader2
-              className="spin"
-              size={26}
-              color="var(--accent-primary)"
-            />
-
-            <span
-              style={{
-                fontSize:
-                  "var(--font-xs)",
-                fontWeight: 600,
-              }}
-            >
-              Compiling &amp; Loading Preview...
-            </span>
+          <div className="preview-loading-overlay">
+            <Loader2 className="spin" size={24} color="var(--accent-primary)" />
+            <span>Compiling &amp; Loading Preview...</span>
           </div>
         )}
 

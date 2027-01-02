@@ -8,25 +8,24 @@ export default function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div
-        style={{
-          minHeight: "100vh",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: "12px",
-          background: "var(--bg-app)",
-          color: "var(--text-primary)",
-          fontFamily: "var(--font-sans)",
-        }}
-      >
-        <div className="brand-icon">
-          <Sparkles size={16} />
+      <div className="auth-loading-screen">
+        <div className="brand-badge">
+          <div className="brand-icon">
+            <Sparkles size={14} />
+          </div>
+          <span>AgenticDev</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "var(--font-sm)", color: "var(--text-muted)" }}>
-          <Loader2 size={15} className="spin" />
-          <span>Restoring your session...</span>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: "var(--font-sm)",
+            color: "var(--text-muted)",
+          }}
+        >
+          <Loader2 size={14} className="spin" />
+          <span>Restoring session...</span>
         </div>
       </div>
     );

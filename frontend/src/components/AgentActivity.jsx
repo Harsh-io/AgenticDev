@@ -172,37 +172,20 @@ export default function AgentActivity({
   }, [events.length]);
 
   return (
-    <div
-      className="subpanel"
-      style={{
-        height: "100%",
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
+    <div className="subpanel">
       {/* HEADER */}
       <div className="panel-header">
         <div className="panel-header-left">
           <span className="panel-title">
-            <Sparkles size={14} color="var(--purple-color)" />
+            <Sparkles size={14} color="var(--accent-primary)" />
             AI Activity
           </span>
 
           <span className="panel-count">{events.length}</span>
 
           {running && (
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                fontSize: "var(--font-2xs)",
-                color: "var(--accent-primary)",
-                fontWeight: 600,
-              }}
-            >
-              <Loader2 className="spin" size={12} />
+            <span className="status-badge success">
+              <Loader2 className="spin" size={11} />
               Active
             </span>
           )}
@@ -211,8 +194,10 @@ export default function AgentActivity({
         <div className="panel-header-actions">
           {events.length > 0 && (
             <button
+              type="button"
               className="icon-btn"
               title="Clear Activities"
+              aria-label="Clear Activities"
               onClick={onClearEvents}
             >
               <Trash2 size={13} />
@@ -222,16 +207,7 @@ export default function AgentActivity({
       </div>
 
       {/* ACTIVITY FEED */}
-      <div
-        ref={feedRef}
-        className="activity-feed"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          overflowX: "hidden",
-        }}
-      >
+      <div ref={feedRef} className="activity-feed">
         {events.length === 0 ? (
           <div className="activity-empty">
             <div className="activity-empty-icon">
@@ -289,7 +265,6 @@ export default function AgentActivity({
 
               return (
                 <div key={event.id || idx} className="activity-card">
-                  {/* ICON BADGE */}
                   <div className={`activity-icon-badge ${event.type}`}>
                     <Icon
                       size={14}
@@ -298,9 +273,9 @@ export default function AgentActivity({
                         isRunning
                           ? "var(--accent-primary)"
                           : isValidationFailed
-                          ? "var(--error-color, #ef4444)"
+                          ? "var(--error-color)"
                           : isValidationSkipped
-                          ? "var(--warning-color, #f59e0b)"
+                          ? "var(--warning-color)"
                           : isCompleted
                           ? "var(--success-color)"
                           : undefined
@@ -308,103 +283,40 @@ export default function AgentActivity({
                     />
                   </div>
 
-                  {/* CONTENT */}
                   <div className="activity-content">
-                    {/* Agent Header & Status Badge */}
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        marginBottom: 3,
-                      }}
-                    >
+                    <div className="activity-head-row">
                       {event.agent && (
-                        <span
-                          style={{
-                            fontSize: "var(--font-2xs)",
-                            fontWeight: 700,
-                            color: "var(--purple-color)",
-                          }}
-                        >
-                          {event.agent}
-                        </span>
+                        <span className="activity-agent-name">{event.agent}</span>
                       )}
 
                       {isRunning && (
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 3,
-                            fontSize: "10px",
-                            color: "var(--accent-primary)",
-                            fontWeight: 600,
-                          }}
-                        >
+                        <span className="status-badge success">
                           <Loader2 size={10} className="spin" />
-                          Working...
+                          Working
                         </span>
                       )}
 
                       {isCompleted && (
-                        <span
-                          style={{
-                            fontSize: "10px",
-                            color: "var(--success-color)",
-                            fontWeight: 600,
-                          }}
-                        >
-                          Done
-                        </span>
+                        <span className="status-badge success">Done</span>
                       )}
 
                       {isValidationSkipped && (
-                        <span
-                          style={{
-                            fontSize: "10px",
-                            color: "var(--warning-color, #f59e0b)",
-                            fontWeight: 600,
-                          }}
-                        >
-                          Skipped
-                        </span>
+                        <span className="status-badge warning">Skipped</span>
                       )}
 
                       {isValidationFailed && (
-                        <span
-                          style={{
-                            fontSize: "10px",
-                            color: "var(--error-color, #ef4444)",
-                            fontWeight: 600,
-                          }}
-                        >
+                        <span className="status-badge error">
                           {valStatus === "ERROR" ? "Error" : "Failed"}
                         </span>
                       )}
                     </div>
 
-                    {/* Concise Message */}
                     <div className="activity-msg">{cleanMsg}</div>
 
-                    {/* File Path if any */}
                     {event.path && (
-                      <div
-                        style={{
-                          marginTop: 4,
-                          fontSize: "var(--font-2xs)",
-                          fontFamily: "var(--font-mono)",
-                          color: "var(--text-muted)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {event.path}
-                      </div>
+                      <div className="activity-path">{event.path}</div>
                     )}
 
-                    {/* Timestamp */}
                     <div className="activity-time">
                       {new Date(event.timestamp).toLocaleTimeString([], {
                         hour: "2-digit",
@@ -417,7 +329,6 @@ export default function AgentActivity({
               );
             })}
 
-            {/* Invisible anchor for smooth auto-scroll */}
             <div ref={bottomRef} style={{ height: 1, width: "100%" }} />
           </>
         )}

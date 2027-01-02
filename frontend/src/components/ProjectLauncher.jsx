@@ -3,7 +3,7 @@ import {
   ArrowRight,
   Check,
   ChevronRight,
-  Clock,
+  FileCode2,
   FolderOpen,
   FolderPlus,
   FolderUp,
@@ -17,12 +17,14 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   disconnectGithub,
@@ -46,6 +48,41 @@ function formatRelativeDate(iso) {
     return "";
   }
 }
+
+const PREVIEW_TABS = [
+  {
+    id: "app",
+    file: "src/App.jsx",
+    code: [
+      { cls: "hero-code-muted", text: "// Generated after plan approval" },
+      { cls: "hero-code-bright", text: 'import { useState } from "react";' },
+      { cls: "hero-code-bright", text: "" },
+      { cls: "hero-code-accent", text: "export default function App() {" },
+      { cls: "hero-code-bright", text: '  const [filter, setFilter] = useState("all");' },
+      { cls: "hero-code-bright", text: "  return (" },
+      { cls: "hero-code-bright", text: '    <main className="board">' },
+      { cls: "hero-code-accent", text: '      <TaskToolbar value={filter} onChange={setFilter} />' },
+      { cls: "hero-code-bright", text: "      <TaskGrid filter={filter} />" },
+      { cls: "hero-code-bright", text: "    </main>" },
+      { cls: "hero-code-bright", text: "  );" },
+      { cls: "hero-code-accent", text: "}" },
+    ],
+  },
+  {
+    id: "validator",
+    file: "validator.log",
+    code: [
+      { cls: "hero-code-muted", text: "$ static validation (auto-fix loop ready)" },
+      { cls: "hero-code-accent", text: "✓ index.html      links verified" },
+      { cls: "hero-code-accent", text: "✓ style.css       braces balanced" },
+      { cls: "hero-code-accent", text: "✓ src/App.jsx     syntax & DOM IDs valid" },
+      { cls: "hero-code-accent", text: "✓ package.json    scripts present" },
+      { cls: "hero-code-bright", text: "" },
+      { cls: "hero-code-muted", text: "Reviewer: approved · 0 blocking issues" },
+      { cls: "hero-code-accent", text: "Status: PASSED  (ready for WebContainer preview)" },
+    ],
+  },
+];
 
 export default function ProjectLauncher({
   onCreateProject,
@@ -71,6 +108,11 @@ export default function ProjectLauncher({
   const [showNameInput, setShowNameInput] = useState(false);
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [projectQuery, setProjectQuery] = useState("");
+  const [heroTab, setHeroTab] = useState("app");
+
+  const startSectionRef = useRef(null);
+  const nameInputRef = useRef(null);
 
   // Upload Folder / ZIP state
   const folderInputRef = useRef(null);
@@ -92,6 +134,14 @@ export default function ProjectLauncher({
   const [githubImporting, setGithubImporting] = useState(false);
   const [importingRepoId, setImportingRepoId] = useState(null);
   const [githubError, setGithubError] = useState(null);
+
+  const scrollToStart = (focusCreate = false) => {
+    startSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (focusCreate) {
+      setShowNameInput(true);
+      setTimeout(() => nameInputRef.current?.focus(), 250);
+    }
+  };
 
   const loadGithubRepos = useCallback(async () => {
     setGithubReposLoading(true);
@@ -273,901 +323,814 @@ export default function ProjectLauncher({
     }
   }
 
+  const filteredProjects = useMemo(() => {
+    const q = projectQuery.trim().toLowerCase();
+    if (!q) return savedProjects;
+    return savedProjects.filter((p) => (p.name || "").toLowerCase().includes(q));
+  }, [savedProjects, projectQuery]);
+
+  const activePreviewTab = PREVIEW_TABS.find((t) => t.id === heroTab) || PREVIEW_TABS[0];
+  const userInitial = (userEmail || "U")[0].toUpperCase();
+
   return (
-    <div className="launcher-stage">
-      <header className="launcher-topbar">
-        <div className="brand-badge">
-          <div className="brand-icon">
-            <Sparkles size={16} />
+    <div className="home-shell">
+      {/* ── Sticky Navigation ── */}
+      <header className="home-nav">
+        <div className="home-nav-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+            <div className="brand-badge">
+              <div className="brand-icon">
+                <Sparkles size={14} />
+              </div>
+              <span>AgenticDev</span>
+              <span className="brand-tag">IDE</span>
+            </div>
+
+            <nav className="home-nav-links" aria-label="Workspace sections">
+              <a className="home-nav-link" href="#start">New workspace</a>
+              <a className="home-nav-link" href="#projects">Projects</a>
+              <a className="home-nav-link" href="#history">Run history</a>
+              <a className="home-nav-link" href="#workflow">Workflow</a>
+            </nav>
           </div>
-          <span>AgenticDev</span>
-          <span className="brand-tag">IDE</span>
-        </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <button
-            className="theme-toggle-btn"
-            onClick={onToggleTheme}
-            title={`Switch to ${dark ? "Light" : "Dark"} Theme`}
-          >
-            {dark ? <Sun size={14} /> : <Moon size={14} />}
-            <span>{dark ? "Light Mode" : "Dark Mode"}</span>
-          </button>
-
-          {userEmail && (
-            <span
-              className="project-pill"
-              title={userEmail}
-              style={{ maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-            >
-              {userEmail}
-            </span>
-          )}
-
-          {onSignOut && (
+          <div className="home-nav-actions">
             <button
               type="button"
-              className="btn-secondary"
-              onClick={onSignOut}
-              title="Sign out"
+              className="theme-toggle-btn"
+              onClick={onToggleTheme}
+              title={`Switch to ${dark ? "Light" : "Dark"} Theme`}
+              aria-label={`Switch to ${dark ? "Light" : "Dark"} Theme`}
             >
-              <LogOut size={13} />
-              <span>Sign Out</span>
+              {dark ? <Sun size={14} /> : <Moon size={14} />}
+              <span>{dark ? "Light" : "Dark"}</span>
             </button>
-          )}
+
+            {userEmail && (
+              <div className="user-chip" title={userEmail}>
+                <span className="user-avatar-dot">{userInitial}</span>
+                <span className="user-chip-email">{userEmail}</span>
+              </div>
+            )}
+
+            {onSignOut && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={onSignOut}
+                title="Sign out"
+              >
+                <LogOut size={13} />
+                <span>Sign out</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      <main className="launcher-content">
-        <div className="launcher-hero">
-          <div className="launcher-pill">
-            <Sparkles size={13} />
-            <span>AUTONOMOUS AI WEB IDE</span>
-          </div>
-
-          <h1 className="launcher-title">
-            Build, edit and run web apps with <span>AgenticDev</span>
-          </h1>
-
-          <p className="launcher-subtitle">
-            Create a fresh project from scratch or test drive the IDE with our
-            interactive sample.
-          </p>
-        </div>
-
-        {/* Primary 3 Options Grid */}
-        <div className="launcher-grid">
-          {/* 1. Create Folder / Project (ACTIVE) */}
-          <div
-            className={`launcher-card active-card ${
-              showNameInput ? "expanded" : ""
-            }`}
-            onClick={() => {
-              if (!showNameInput) setShowNameInput(true);
-            }}
-          >
-            <div className="card-top">
-              <div className="card-icon active-icon">
-                <FolderPlus size={22} />
-              </div>
-              <span className="card-badge active-badge">Ready to Create</span>
-            </div>
-
-            <h3 className="card-heading">Create Folder / Project</h3>
-            <p className="card-desc">
-              Start a clean, brand new workspace from scratch. The AI agent will
-              generate code, files, and styles based on your prompts.
+      <main className="home-main">
+        {/* ── Hero Section ── */}
+        <section className="hero-section">
+          <div className="hero-copy">
+            <h1 className="hero-title">
+              Plan, review, and ship web apps from one IDE.
+            </h1>
+            <p className="hero-subtitle">
+              Describe what you want to build or import an existing repo. Approve the implementation plan before code streams, then validate and preview live in your browser.
             </p>
 
-            {showNameInput ? (
-              <form onSubmit={handleCreate} className="create-form" onClick={(e) => e.stopPropagation()}>
-                <label className="form-label" htmlFor="project-name-input">
-                  Project Folder Name:
-                </label>
-                <div className="form-row">
-                  <input
-                    id="project-name-input"
-                    type="text"
-                    className="project-name-input"
-                    value={projectName}
-                    onChange={(e) => setProjectName(e.target.value)}
-                    placeholder="my-web-app"
-                    autoFocus
-                  />
-                  <button
-                    type="submit"
-                    className="btn-primary"
-                    disabled={creatingProject}
-                    style={{ padding: "8px 16px" }}
-                  >
-                    {creatingProject ? (
-                      <Loader2 size={14} className="spin" />
-                    ) : null}
-                    <span>{creatingProject ? "Creating..." : "Launch"}</span>
-                    {!creatingProject && <ArrowRight size={14} />}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="card-action">
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowNameInput(true);
-                  }}
-                >
-                  <span>Start New Project</span>
-                  <ArrowRight size={14} />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Upload Folder / ZIP (ACTIVE) */}
-          <div className="launcher-card active-card">
-            <div className="card-top">
-              <div className="card-icon active-icon">
-                <FolderUp size={22} />
-              </div>
-              <span className="card-badge active-badge">Ready to Import</span>
-            </div>
-
-            <h3 className="card-heading">Upload Folder</h3>
-            <p className="card-desc">
-              Import a local folder or ZIP archive from your computer directly into
-              the in-browser workspace.
-            </p>
-
-            <input
-              ref={folderInputRef}
-              type="file"
-              webkitdirectory=""
-              directory=""
-              multiple
-              style={{ display: "none" }}
-              onChange={handleFolderChange}
-            />
-            <input
-              ref={zipInputRef}
-              type="file"
-              accept=".zip,application/zip"
-              style={{ display: "none" }}
-              onChange={handleZipChange}
-            />
-
-            {folderError && (
-              <div
-                role="alert"
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: "6px",
-                  padding: "8px 10px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--error-bg)",
-                  color: "var(--error-color)",
-                  fontSize: "12px",
-                  marginBottom: "10px",
-                }}
-              >
-                <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-                <span>{folderError}</span>
-              </div>
-            )}
-
-            <div className="card-action" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <div className="hero-cta-row">
               <button
                 type="button"
                 className="btn-primary"
-                disabled={folderImporting}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFolderError(null);
-                  folderInputRef.current?.click();
-                }}
+                onClick={() => scrollToStart(true)}
               >
-                {folderImporting ? <Loader2 size={14} className="spin" /> : <FolderUp size={14} />}
-                <span>{folderImporting ? "Importing..." : "Choose Folder"}</span>
+                <FolderPlus size={16} />
+                <span>Create project</span>
               </button>
 
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={folderImporting}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFolderError(null);
-                  zipInputRef.current?.click();
-                }}
+                onClick={onOpenSample}
               >
-                <span>Upload ZIP</span>
+                <span>Open starter sample</span>
+                <ArrowRight size={15} />
               </button>
+            </div>
+
+            <div className="hero-facts">
+              <span className="hero-fact">
+                <ShieldCheck size={14} color="var(--accent-primary)" />
+                Human approval before coding
+              </span>
+              <span className="hero-fact">
+                <Zap size={14} color="var(--accent-primary)" />
+                Auto-fix validation loops
+              </span>
             </div>
           </div>
 
-          {/* 3. Upload GitHub Link (GitHub OAuth + Repo Picker) */}
-          <div className={`launcher-card active-card ${githubConnected || showGithubUrlFallback ? "expanded" : ""}`}>
-            <div className="card-top">
-              <div className="card-icon active-icon">
-                <Github size={22} />
+          {/* Interactive Workbench Preview */}
+          <div className="hero-preview" aria-label="AgenticDev IDE preview">
+            <div className="hero-preview-bar">
+              <div className="hero-preview-tabs" role="tablist">
+                {PREVIEW_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={heroTab === tab.id}
+                    className={`hero-preview-tab ${heroTab === tab.id ? "active" : ""}`}
+                    onClick={() => setHeroTab(tab.id)}
+                  >
+                    {tab.file}
+                  </button>
+                ))}
               </div>
-              <span className="card-badge active-badge">
-                {githubConnected ? "Connected" : "OAuth Connect"}
-              </span>
+              <span>webcontainer ready</span>
             </div>
 
-            <h3 className="card-heading">Upload GitHub Link</h3>
-            <p className="card-desc">
-              {githubConnected
-                ? `Connected as @${githubLogin}. Pick a public or private repository to import.`
-                : "Connect your GitHub account to import public or private repositories into the workspace."}
-            </p>
-
-            {githubError && (
-              <div
-                role="alert"
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: "6px",
-                  padding: "8px 10px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--error-bg)",
-                  color: "var(--error-color)",
-                  fontSize: "12px",
-                  marginBottom: "10px",
-                }}
-              >
-                <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-                <span>{githubError}</span>
+            <div className="hero-preview-grid">
+              <div className="hero-preview-sidebar">
+                <div className="hero-preview-file">
+                  <FileCode2 size={12} />
+                  <span>index.html</span>
+                </div>
+                <div className="hero-preview-file">
+                  <FileCode2 size={12} />
+                  <span>style.css</span>
+                </div>
+                <div className={`hero-preview-file ${heroTab === "app" ? "active" : ""}`}>
+                  <FileCode2 size={12} />
+                  <span>src/App.jsx</span>
+                </div>
+                <div className={`hero-preview-file ${heroTab === "validator" ? "active" : ""}`}>
+                  <Check size={12} />
+                  <span>validator.log</span>
+                </div>
+                <div className="hero-preview-file">
+                  <FileCode2 size={12} />
+                  <span>package.json</span>
+                </div>
               </div>
-            )}
 
-            {!githubConnected ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                {/* Pill-style Continue with GitHub button */}
-                <button
-                  type="button"
-                  onClick={handleConnectGithub}
-                  disabled={githubConnecting}
-                  style={{
-                    width: "100%",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "12px",
-                    padding: "10px 18px",
-                    borderRadius: "9999px",
-                    border: "1px solid var(--border-color)",
-                    background: "#f8fafc",
-                    color: "#0f172a",
-                    fontSize: "14px",
-                    fontWeight: 600,
-                    cursor: githubConnecting ? "not-allowed" : "pointer",
-                    boxShadow: "var(--shadow-sm)",
-                    transition: "transform 0.12s ease, box-shadow 0.12s ease",
-                  }}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
-                    {githubConnecting ? (
-                      <Loader2 size={18} className="spin" />
-                    ) : (
-                      <Github size={19} />
-                    )}
-                    <span>
-                      {githubConnecting ? "Redirecting to GitHub..." : "Continue with GitHub"}
-                    </span>
-                  </span>
-                  <ChevronRight size={17} />
-                </button>
+              <div className="hero-preview-code">
+                {activePreviewTab.code.map((line, idx) => (
+                  <div key={idx} className={line.cls}>
+                    {line.text || " "}
+                  </div>
+                ))}
+              </div>
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowGithubUrlFallback((v) => !v)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    padding: 0,
-                    color: "var(--text-muted)",
-                    fontSize: "12px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    textDecoration: "underline",
-                  }}
-                >
-                  {showGithubUrlFallback ? "Hide public URL input" : "Or import a public repo URL"}
-                </button>
+            <div className="hero-preview-footer">
+              <div className="hero-stage-list">
+                <span className="hero-stage-pill done">Plan</span>
+                <span className="hero-stage-pill done">Approve</span>
+                <span className="hero-stage-pill done">Code</span>
+                <span className="hero-stage-pill done">Validate</span>
+                <span className="hero-stage-pill done">Review</span>
+              </div>
+              <span>Saved to Supabase</span>
+            </div>
+          </div>
+        </section>
 
-                {showGithubUrlFallback && (
-                  <form
-                    onSubmit={handleGithubSubmit}
-                    style={{ display: "flex", flexDirection: "column", gap: "8px" }}
-                  >
+        {/* ── Start or Import a Workspace ── */}
+        <section id="start" ref={startSectionRef} className="home-section">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title">Start a workspace</h2>
+              <p className="section-subtitle">
+                Create a blank project, upload local files, or connect your GitHub account.
+              </p>
+            </div>
+          </div>
+
+          <div className="start-grid">
+            {/* 1. Create New Project */}
+            <div className="start-pane">
+              <div className="start-pane-head">
+                <div className="start-pane-icon">
+                  <FolderPlus size={18} />
+                </div>
+                <span className="status-badge success">Recommended</span>
+              </div>
+
+              <h3 className="start-pane-title">Create new project</h3>
+              <p className="start-pane-desc">
+                Launch a clean workspace and let the Planner and Coder generate your files from a prompt.
+              </p>
+
+              <div className="start-pane-actions">
+                {showNameInput ? (
+                  <form onSubmit={handleCreate} style={{ display: "flex", gap: 8 }}>
                     <input
-                      type="url"
-                      className="project-name-input"
-                      value={githubUrl}
-                      onChange={(e) => setGithubUrl(e.target.value)}
-                      placeholder="https://github.com/owner/repo"
-                      disabled={githubImporting}
-                      required
+                      ref={nameInputRef}
+                      id="project-name-input"
+                      type="text"
+                      className="text-input"
+                      value={projectName}
+                      onChange={(e) => setProjectName(e.target.value)}
+                      placeholder="my-web-app"
+                      autoFocus
                     />
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <input
-                        type="text"
-                        className="project-name-input"
-                        value={githubBranch}
-                        onChange={(e) => setGithubBranch(e.target.value)}
-                        placeholder="Branch (optional)"
-                        disabled={githubImporting}
-                      />
-                      <button
-                        type="submit"
-                        className="btn-primary"
-                        disabled={githubImporting}
-                        style={{ whiteSpace: "nowrap" }}
-                      >
-                        {githubImporting ? <Loader2 size={14} className="spin" /> : null}
-                        <span>Import</span>
-                      </button>
-                    </div>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={creatingProject}
+                    >
+                      {creatingProject && <Loader2 size={14} className="spin" />}
+                      <span>{creatingProject ? "Creating" : "Launch"}</span>
+                    </button>
                   </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => setShowNameInput(true)}
+                  >
+                    <span>New project</span>
+                    <ArrowRight size={14} />
+                  </button>
                 )}
               </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {/* Connected header */}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "8px",
-                    padding: "6px 10px",
-                    borderRadius: "var(--radius-sm)",
-                    background: "var(--bg-surface)",
-                    border: "1px solid var(--border-subtle)",
-                    fontSize: "12px",
-                  }}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-                    {githubAvatar && (
-                      <img
-                        src={githubAvatar}
-                        alt={githubLogin || "GitHub"}
-                        style={{ width: 20, height: 20, borderRadius: "50%" }}
-                      />
+            </div>
+
+            {/* 2. Upload Folder / ZIP */}
+            <div className="start-pane">
+              <div className="start-pane-head">
+                <div className="start-pane-icon">
+                  <FolderUp size={18} />
+                </div>
+                <span className="status-badge neutral">Local files</span>
+              </div>
+
+              <h3 className="start-pane-title">Upload folder or ZIP</h3>
+              <p className="start-pane-desc">
+                Import an existing project from your computer. Heavy folders like node_modules and .env secrets are skipped automatically.
+              </p>
+
+              <input
+                ref={folderInputRef}
+                type="file"
+                webkitdirectory=""
+                directory=""
+                multiple
+                style={{ display: "none" }}
+                onChange={handleFolderChange}
+              />
+              <input
+                ref={zipInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                style={{ display: "none" }}
+                onChange={handleZipChange}
+              />
+
+              {folderError && (
+                <div role="alert" className="inline-alert error">
+                  <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{folderError}</span>
+                </div>
+              )}
+
+              <div className="start-pane-actions">
+                <div className="start-btn-row">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={folderImporting}
+                    onClick={() => {
+                      setFolderError(null);
+                      folderInputRef.current?.click();
+                    }}
+                  >
+                    {folderImporting ? <Loader2 size={14} className="spin" /> : <FolderUp size={14} />}
+                    <span>{folderImporting ? "Importing..." : "Choose folder"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={folderImporting}
+                    onClick={() => {
+                      setFolderError(null);
+                      zipInputRef.current?.click();
+                    }}
+                  >
+                    <span>Upload ZIP</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Connect GitHub Repo */}
+            <div className="start-pane">
+              <div className="start-pane-head">
+                <div className="start-pane-icon">
+                  <Github size={18} />
+                </div>
+                <span className={`status-badge ${githubConnected ? "success" : "neutral"}`}>
+                  {githubConnected ? "Connected" : "OAuth"}
+                </span>
+              </div>
+
+              <h3 className="start-pane-title">Import from GitHub</h3>
+              <p className="start-pane-desc">
+                {githubConnected
+                  ? `Signed in as @${githubLogin}. Select any public or private repository to open.`
+                  : "Connect your GitHub account to browse and import public or private repositories."}
+              </p>
+
+              {githubError && (
+                <div role="alert" className="inline-alert error">
+                  <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{githubError}</span>
+                </div>
+              )}
+
+              <div className="start-pane-actions">
+                {!githubConnected ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-github"
+                      onClick={handleConnectGithub}
+                      disabled={githubConnecting}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+                        {githubConnecting ? (
+                          <Loader2 size={16} className="spin" />
+                        ) : (
+                          <Github size={16} />
+                        )}
+                        <span>
+                          {githubConnecting ? "Redirecting to GitHub..." : "Continue with GitHub"}
+                        </span>
+                      </span>
+                      <ChevronRight size={16} />
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setShowGithubUrlFallback((v) => !v)}
+                      style={{ alignSelf: "flex-start", paddingLeft: 0 }}
+                    >
+                      {showGithubUrlFallback ? "Hide public URL input" : "Or paste a public repo URL"}
+                    </button>
+
+                    {showGithubUrlFallback && (
+                      <form onSubmit={handleGithubSubmit} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        <input
+                          type="url"
+                          className="text-input"
+                          value={githubUrl}
+                          onChange={(e) => setGithubUrl(e.target.value)}
+                          placeholder="https://github.com/owner/repo"
+                          disabled={githubImporting}
+                          required
+                        />
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <input
+                            type="text"
+                            className="text-input"
+                            value={githubBranch}
+                            onChange={(e) => setGithubBranch(e.target.value)}
+                            placeholder="Branch (optional)"
+                            disabled={githubImporting}
+                          />
+                          <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={githubImporting}
+                          >
+                            {githubImporting && <Loader2 size={13} className="spin" />}
+                            <span>Import</span>
+                          </button>
+                        </div>
+                      </form>
                     )}
-                    <strong style={{ color: "var(--text-primary)" }}>@{githubLogin}</strong>
-                  </span>
-                  <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="Refresh repositories"
-                      onClick={loadGithubRepos}
-                      disabled={githubReposLoading}
-                    >
-                      <RefreshCw size={13} className={githubReposLoading ? "spin" : ""} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDisconnectGithub}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: "var(--error-color)",
-                        fontSize: "11px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Disconnect
-                    </button>
-                  </div>
-                </div>
-
-                {/* Search */}
-                <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                  <Search
-                    size={13}
-                    style={{ position: "absolute", left: 10, color: "var(--text-muted)", pointerEvents: "none" }}
-                  />
-                  <input
-                    type="text"
-                    className="project-name-input"
-                    value={githubSearch}
-                    onChange={(e) => setGithubSearch(e.target.value)}
-                    placeholder="Filter repositories..."
-                    style={{ paddingLeft: 30, fontSize: "12px" }}
-                  />
-                </div>
-
-                {/* Repo list */}
-                <div
-                  style={{
-                    maxHeight: "180px",
-                    overflowY: "auto",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "6px",
-                    paddingRight: "2px",
-                  }}
-                >
-                  {githubReposLoading ? (
+                  </>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: "6px",
-                        color: "var(--text-muted)",
-                        fontSize: "12px",
-                        padding: "8px 0",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "6px 10px",
+                        borderRadius: "var(--radius-sm)",
+                        background: "var(--bg-surface)",
+                        border: "1px solid var(--border-subtle)",
+                        fontSize: "var(--font-xs)",
                       }}
                     >
-                      <Loader2 size={13} className="spin" />
-                      <span>Loading your repositories...</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        {githubAvatar && (
+                          <img
+                            src={githubAvatar}
+                            alt={githubLogin || "GitHub"}
+                            style={{ width: 18, height: 18, borderRadius: "50%" }}
+                          />
+                        )}
+                        <strong style={{ color: "var(--text-primary)" }}>@{githubLogin}</strong>
+                      </span>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Refresh repositories"
+                          onClick={loadGithubRepos}
+                          disabled={githubReposLoading}
+                        >
+                          <RefreshCw size={12} className={githubReposLoading ? "spin" : ""} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={handleDisconnectGithub}
+                          style={{ color: "var(--error-color)", height: 26, padding: "0 6px" }}
+                        >
+                          Disconnect
+                        </button>
+                      </div>
                     </div>
-                  ) : (
-                    githubRepos
-                      .filter((r) =>
-                        (r.full_name || r.name || "")
-                          .toLowerCase()
-                          .includes(githubSearch.trim().toLowerCase())
-                      )
-                      .slice(0, 30)
-                      .map((repo) => (
+
+                    <div className="auth-input-wrap">
+                      <Search size={13} className="auth-input-icon" />
+                      <input
+                        type="text"
+                        className="text-input"
+                        value={githubSearch}
+                        onChange={(e) => setGithubSearch(e.target.value)}
+                        placeholder="Filter repositories..."
+                        style={{ height: 32, fontSize: "var(--font-xs)" }}
+                      />
+                    </div>
+
+                    <div className="repo-picker-list">
+                      {githubReposLoading ? (
                         <div
-                          key={repo.id}
                           style={{
                             display: "flex",
                             alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "8px",
-                            padding: "6px 10px",
-                            borderRadius: "var(--radius-sm)",
-                            background: "var(--bg-surface)",
-                            border: "1px solid var(--border-subtle)",
-                            fontSize: "12px",
+                            gap: 6,
+                            padding: 12,
+                            color: "var(--text-muted)",
+                            fontSize: "var(--font-xs)",
                           }}
                         >
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "5px",
-                                color: "var(--text-primary)",
-                                fontWeight: 600,
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {repo.private && <Lock size={11} style={{ flexShrink: 0, opacity: 0.7 }} />}
-                              <span>{repo.full_name || repo.name}</span>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            disabled={githubImporting}
-                            onClick={() => handleImportSelectedRepo(repo)}
-                            style={{ padding: "4px 10px", fontSize: "11px" }}
-                          >
-                            {importingRepoId === repo.id ? (
-                              <Loader2 size={11} className="spin" />
-                            ) : (
-                              <span>Import</span>
-                            )}
-                          </button>
+                          <Loader2 size={13} className="spin" />
+                          <span>Loading repositories...</span>
                         </div>
-                      ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Below Option for Testing Purpose: Tic-Tac-Toe */}
-        <div className="sample-test-section">
-          <div className="sample-card" onClick={onOpenSample}>
-            <div className="sample-left">
-              <div className="sample-icon">
-                <Gamepad2 size={24} />
-              </div>
-              <div>
-                <div className="sample-tag">TESTING PURPOSE SAMPLE</div>
-                <h4 className="sample-title">Interactive Tic-Tac-Toe Game</h4>
-                <p className="sample-desc">
-                  Load a pre-configured Tic-Tac-Toe game with 2-player mode, scores,
-                  and animations to test the 3-column layout, Monaco editor, and live
-                  preview.
-                </p>
+                      ) : (
+                        githubRepos
+                          .filter((r) =>
+                            (r.full_name || r.name || "")
+                              .toLowerCase()
+                              .includes(githubSearch.trim().toLowerCase())
+                          )
+                          .slice(0, 30)
+                          .map((repo) => (
+                            <div key={repo.id} className="repo-picker-row">
+                              <span className="repo-picker-name">
+                                {repo.private && <Lock size={11} style={{ flexShrink: 0, opacity: 0.7 }} />}
+                                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  {repo.full_name || repo.name}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                disabled={githubImporting}
+                                onClick={() => handleImportSelectedRepo(repo)}
+                                style={{ height: 26, padding: "0 9px" }}
+                              >
+                                {importingRepoId === repo.id ? (
+                                  <Loader2 size={11} className="spin" />
+                                ) : (
+                                  <span>Import</span>
+                                )}
+                              </button>
+                            </div>
+                          ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-
-            <button className="btn-secondary sample-btn" onClick={onOpenSample}>
-              <span>Open Tic-Tac-Toe Sample</span>
-              <ArrowRight size={14} />
-            </button>
           </div>
-        </div>
 
-        {/* Saved Projects (Supabase PostgreSQL) */}
-        <section
-          className="sample-test-section"
-          style={{ marginTop: "24px", textAlign: "left" }}
-        >
-          <div
-            style={{
-              padding: "20px",
-              borderRadius: "var(--radius-lg)",
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border-color)",
-              boxShadow: "var(--shadow-sm)",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: "14px",
-                gap: "12px",
+          {/* Starter sample bar */}
+          <div className="sample-strip" onClick={onOpenSample} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpenSample(); }}>
+            <div className="sample-strip-left">
+              <div className="sample-strip-icon">
+                <Gamepad2 size={18} />
+              </div>
+              <div>
+                <div className="sample-strip-title">Try the interactive Tic-Tac-Toe sample</div>
+                <div className="sample-strip-desc">
+                  Explore the Monaco editor, AI engineer chat, and live WebContainer preview with a pre-built app.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSample();
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <FolderOpen size={17} style={{ color: "var(--accent-primary)" }} />
-                <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "var(--text-primary)" }}>
-                  Your Saved Projects
-                </h3>
-              </div>
+              <span>Open sample</span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+        </section>
+
+        {/* ── Saved Projects ── */}
+        <section id="projects" className="home-section">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <FolderOpen size={18} color="var(--accent-primary)" />
+                Saved projects
+                <span className="panel-count">{savedProjects.length}</span>
+              </h2>
+              <p className="section-subtitle">
+                Synced to your Supabase account with per-file storage and row-level isolation.
+              </p>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {savedProjects.length > 0 && (
+                <div className="auth-input-wrap" style={{ width: 210 }}>
+                  <Search size={13} className="auth-input-icon" />
+                  <input
+                    type="text"
+                    className="text-input"
+                    value={projectQuery}
+                    onChange={(e) => setProjectQuery(e.target.value)}
+                    placeholder="Filter projects..."
+                    style={{ height: 32, fontSize: "var(--font-xs)" }}
+                  />
+                </div>
+              )}
 
               {onRefreshProjects && (
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary btn-sm"
                   onClick={onRefreshProjects}
                   disabled={projectsLoading}
-                  title="Refresh projects and run history"
-                  style={{ padding: "6px 10px", fontSize: "12px" }}
+                  style={{ height: 32 }}
                 >
                   <RefreshCw size={13} className={projectsLoading ? "spin" : ""} />
                   <span>Refresh</span>
                 </button>
               )}
             </div>
-
-            {projectsError && (
-              <div
-                role="alert"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  padding: "10px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--error-bg)",
-                  color: "var(--error-color)",
-                  fontSize: "12px",
-                  marginBottom: "12px",
-                }}
-              >
-                <AlertCircle size={14} />
-                <span>{projectsError}</span>
-              </div>
-            )}
-
-            {projectsLoading ? (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  color: "var(--text-muted)",
-                  fontSize: "13px",
-                  padding: "12px 0",
-                }}
-              >
-                <Loader2 size={14} className="spin" />
-                <span>Loading your projects from Supabase...</span>
-              </div>
-            ) : savedProjects.length === 0 ? (
-              <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)" }}>
-                No saved projects yet. Create a new project above to save it to your account.
-              </p>
-            ) : (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
-                  gap: "12px",
-                }}
-              >
-                {savedProjects.map((project) => (
-                  <div
-                    key={project.id}
-                    onClick={() => onOpenProject && onOpenProject(project)}
-                    style={{
-                      padding: "14px",
-                      borderRadius: "var(--radius-md)",
-                      background: "var(--bg-surface)",
-                      border: "1px solid var(--border-subtle)",
-                      cursor: "pointer",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "8px",
-                      transition: "border-color 0.15s ease",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "8px",
-                      }}
-                    >
-                      {renamingId === project.id ? (
-                        <form
-                          onClick={(e) => e.stopPropagation()}
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            const clean = renameDraft.trim();
-                            if (clean && onRenameProject) {
-                              await onRenameProject(project.id, clean);
-                            }
-                            setRenamingId(null);
-                          }}
-                          style={{ display: "flex", alignItems: "center", gap: "4px", flex: 1, minWidth: 0 }}
-                        >
-                          <input
-                            type="text"
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") setRenamingId(null);
-                            }}
-                            autoFocus
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              padding: "3px 6px",
-                              fontSize: "13px",
-                              fontWeight: 600,
-                              borderRadius: "4px",
-                              border: "1px solid var(--border-color)",
-                              background: "var(--bg-panel)",
-                              color: "var(--text-primary)",
-                            }}
-                          />
-                          <button type="submit" className="icon-btn" title="Save name">
-                            <Check size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Cancel"
-                            onClick={() => setRenamingId(null)}
-                          >
-                            <X size={14} />
-                          </button>
-                        </form>
-                      ) : (
-                        <>
-                          <strong
-                            style={{
-                              fontSize: "14px",
-                              color: "var(--text-primary)",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {project.name}
-                          </strong>
-                          <div style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                            {onRenameProject && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title={`Rename ${project.name}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setRenamingId(project.id);
-                                  setRenameDraft(project.name || "");
-                                }}
-                              >
-                                <Pencil size={13} />
-                              </button>
-                            )}
-                            {onDeleteProject && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title={`Delete ${project.name}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onDeleteProject(project.id);
-                                }}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        fontSize: "12px",
-                        color: "var(--text-muted)",
-                      }}
-                    >
-                      <span>{project.files?.length ?? 0} files</span>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                        <Clock size={11} />
-                        {formatRelativeDate(project.updatedAt || project.createdAt)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
+
+          {projectsError && (
+            <div role="alert" className="inline-alert error" style={{ marginBottom: 14 }}>
+              <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{projectsError}</span>
+            </div>
+          )}
+
+          {projectsLoading ? (
+            <div className="empty-state-box" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+              <Loader2 size={14} className="spin" />
+              <span>Loading your projects...</span>
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <div className="empty-state-box">
+              {projectQuery.trim()
+                ? `No projects match "${projectQuery.trim()}".`
+                : "No saved projects yet. Create a workspace or import a folder above."}
+            </div>
+          ) : (
+            <div className="projects-table">
+              <div className="projects-table-head">
+                <span>Project</span>
+                <span>Files</span>
+                <span>Last updated</span>
+                <span style={{ textAlign: "right" }}>Actions</span>
+              </div>
+
+              {filteredProjects.map((project) => (
+                <div
+                  key={project.id}
+                  className="projects-table-row"
+                  onClick={() => onOpenProject && onOpenProject(project)}
+                >
+                  <div className="project-row-name">
+                    <FileCode2 size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                    {renamingId === project.id ? (
+                      <form
+                        onClick={(e) => e.stopPropagation()}
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const clean = renameDraft.trim();
+                          if (clean && onRenameProject) {
+                            await onRenameProject(project.id, clean);
+                          }
+                          setRenamingId(null);
+                        }}
+                        style={{ display: "flex", alignItems: "center", gap: 4, flex: 1, minWidth: 0 }}
+                      >
+                        <input
+                          type="text"
+                          className="text-input"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setRenamingId(null);
+                          }}
+                          autoFocus
+                          style={{ height: 28, fontSize: "var(--font-xs)" }}
+                        />
+                        <button type="submit" className="icon-btn" title="Save name">
+                          <Check size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Cancel"
+                          onClick={() => setRenamingId(null)}
+                        >
+                          <X size={14} />
+                        </button>
+                      </form>
+                    ) : (
+                      <span>{project.name}</span>
+                    )}
+                  </div>
+
+                  <span className="project-row-meta">
+                    {project.files?.length ?? 0} files
+                  </span>
+
+                  <span className="project-row-meta">
+                    {formatRelativeDate(project.updatedAt || project.createdAt)}
+                  </span>
+
+                  <div className="project-row-actions">
+                    {onRenameProject && renamingId !== project.id && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={`Rename ${project.name}`}
+                        aria-label={`Rename ${project.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRenamingId(project.id);
+                          setRenameDraft(project.name || "");
+                        }}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    )}
+                    {onDeleteProject && (
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        title={`Delete ${project.name}`}
+                        aria-label={`Delete ${project.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteProject(project.id);
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
-        {/* Recent Run History (Supabase PostgreSQL) */}
-        <section
-          className="sample-test-section"
-          style={{ marginTop: "16px", textAlign: "left" }}
-        >
-          <div
-            style={{
-              padding: "20px",
-              borderRadius: "var(--radius-lg)",
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border-color)",
-              boxShadow: "var(--shadow-sm)",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                marginBottom: "14px",
-              }}
-            >
-              <History size={17} style={{ color: "var(--accent-primary)" }} />
-              <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "var(--text-primary)" }}>
-                Recent Run History
-              </h3>
-            </div>
-
-            {runHistoryError && (
-              <div
-                role="alert"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  padding: "10px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--error-bg)",
-                  color: "var(--error-color)",
-                  fontSize: "12px",
-                  marginBottom: "12px",
-                }}
-              >
-                <AlertCircle size={14} />
-                <span>{runHistoryError}</span>
-              </div>
-            )}
-
-            {runHistoryLoading ? (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  color: "var(--text-muted)",
-                  fontSize: "13px",
-                  padding: "8px 0",
-                }}
-              >
-                <Loader2 size={14} className="spin" />
-                <span>Loading run history...</span>
-              </div>
-            ) : runHistory.length === 0 ? (
-              <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)" }}>
-                No agent runs recorded yet. Run a prompt inside any project to see history here.
+        {/* ── Recent Run History ── */}
+        <section id="history" className="home-section">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <History size={18} color="var(--accent-primary)" />
+                Recent run history
+                <span className="panel-count">{runHistory.length}</span>
+              </h2>
+              <p className="section-subtitle">
+                Every workflow execution recorded with status, summary, and timestamps.
               </p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {runHistory.slice(0, 10).map((entry) => {
-                  const matchedProject = savedProjects.find(
-                    (p) => p.id === entry.projectId
-                  );
-                  const isSuccess = entry.status === "completed";
-                  const isFail = entry.status === "failed" || entry.status === "rejected";
-                  const summaryText =
-                    entry.errorMessage ||
-                    entry.details?.prompt ||
-                    entry.details?.summary ||
-                    (typeof entry.output === "string" ? entry.output : "") ||
-                    "Agent run recorded.";
-                  return (
-                    <div
-                      key={entry.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "12px",
-                        padding: "10px 12px",
-                        borderRadius: "var(--radius-sm)",
-                        background: "var(--bg-surface)",
-                        border: "1px solid var(--border-subtle)",
-                        fontSize: "12px",
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "2px" }}>
-                          <span
-                            style={{
-                              padding: "1px 7px",
-                              borderRadius: "9999px",
-                              fontWeight: 600,
-                              fontSize: "11px",
-                              textTransform: "uppercase",
-                              background: isSuccess
-                                ? "var(--success-bg)"
-                                : isFail
-                                  ? "var(--error-bg)"
-                                  : "var(--warning-bg)",
-                              color: isSuccess
-                                ? "var(--success-color)"
-                                : isFail
-                                  ? "var(--error-color)"
-                                  : "var(--warning-color)",
-                            }}
-                          >
-                            {entry.status}
-                          </span>
-                          <strong style={{ color: "var(--text-primary)" }}>
-                            {matchedProject?.name || "Project"}
-                          </strong>
-                        </div>
-                        <div
-                          style={{
-                            color: "var(--text-muted)",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {summaryText}
-                        </div>
-                      </div>
-                      <span style={{ color: "var(--text-muted)", whiteSpace: "nowrap", fontSize: "11px" }}>
-                        {formatRelativeDate(entry.createdAt)}
+            </div>
+          </div>
+
+          {runHistoryError && (
+            <div role="alert" className="inline-alert error" style={{ marginBottom: 14 }}>
+              <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{runHistoryError}</span>
+            </div>
+          )}
+
+          {runHistoryLoading ? (
+            <div className="empty-state-box" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+              <Loader2 size={14} className="spin" />
+              <span>Loading run history...</span>
+            </div>
+          ) : runHistory.length === 0 ? (
+            <div className="empty-state-box">
+              No agent runs recorded yet. Open a project and submit a prompt to track history here.
+            </div>
+          ) : (
+            <div className="history-list">
+              {runHistory.slice(0, 10).map((entry) => {
+                const matchedProject = savedProjects.find((p) => p.id === entry.projectId);
+                const badgeClass =
+                  entry.status === "completed"
+                    ? "success"
+                    : entry.status === "failed" || entry.status === "rejected"
+                      ? "error"
+                      : "warning";
+                const summaryText =
+                  entry.errorMessage ||
+                  entry.details?.prompt ||
+                  entry.details?.summary ||
+                  (typeof entry.output === "string" ? entry.output : "") ||
+                  "Agent run recorded.";
+                return (
+                  <div key={entry.id} className="history-row">
+                    <div>
+                      <span className={`status-badge ${badgeClass}`}>
+                        {entry.status}
                       </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <span className="history-project">
+                      {matchedProject?.name || "Project"}
+                    </span>
+                    <span className="history-summary">{summaryText}</span>
+                    <span className="history-time">{formatRelativeDate(entry.createdAt)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* ── How It Works (Architectural Columns, not card soup) ── */}
+        <section id="workflow" className="home-section">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title">How the workflow runs</h2>
+              <p className="section-subtitle">
+                Four specialized agents coordinated by LangGraph with human review and bounded auto-fix retries.
+              </p>
+            </div>
+          </div>
+
+          <div className="workflow-columns">
+            <div className="workflow-col">
+              <div className="workflow-col-step">01 / Plan</div>
+              <h3>Structured roadmap</h3>
+              <p>Inspects your prompt and existing files, filters off-topic input with guardrails, and drafts an editable plan.</p>
+            </div>
+            <div className="workflow-col">
+              <div className="workflow-col-step">02 / Approve</div>
+              <h3>Human-in-the-loop gate</h3>
+              <p>Approve, edit inline, request a re-think with feedback, or reject before a single file is overwritten.</p>
+            </div>
+            <div className="workflow-col">
+              <div className="workflow-col-step">03 / Code</div>
+              <h3>Streaming generation</h3>
+              <p>Streams files live over SSE via LiteLLM smart routing, using cohesive single-pass or dynamic parallel workers.</p>
+            </div>
+            <div className="workflow-col">
+              <div className="workflow-col-step">04 / Verify</div>
+              <h3>Static checks &amp; review</h3>
+              <p>Runs syntax, DOM ID, tsc, and eslint checks plus full-file LLM review, looping back to fix errors automatically.</p>
+            </div>
           </div>
         </section>
       </main>
+
+      <footer className="home-footer">
+        <div className="home-footer-inner">
+          <div className="brand-badge" style={{ fontSize: "var(--font-sm)" }}>
+            <div className="brand-icon" style={{ width: 22, height: 22 }}>
+              <Sparkles size={12} />
+            </div>
+            <span>AgenticDev</span>
+          </div>
+          <span>Powered by LangGraph, FastAPI, Supabase, and WebContainers.</span>
+        </div>
+      </footer>
     </div>
   );
 }

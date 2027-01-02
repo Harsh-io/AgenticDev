@@ -413,7 +413,7 @@ export default function App() {
 
     return saved !== null
       ? saved === "dark"
-      : false; // default: pastel light theme
+      : true; // default: crisp OLED-slate dark IDE theme
   });
 
   const [viewMode, setViewMode] =

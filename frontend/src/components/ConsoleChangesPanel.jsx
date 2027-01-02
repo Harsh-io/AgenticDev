@@ -60,18 +60,10 @@ export default function ConsoleChangesPanel({
             }}
             type="button"
           >
-            <Brain size={13} color="var(--purple-color)" />
+            <Brain size={13} color="var(--accent-primary)" />
             <span>Session Memory</span>
             {sessionId && (
-              <span
-                className="tab-counter"
-                style={{
-                  background: "rgba(168, 85, 247, 0.2)",
-                  color: "var(--purple-color)",
-                }}
-              >
-                Memory
-              </span>
+              <span className="status-badge success">Live</span>
             )}
           </button>
         </div>
@@ -129,14 +121,7 @@ export default function ConsoleChangesPanel({
       {activeTab === "changes" && (
         <div className="changes-list">
           {changes.length === 0 ? (
-            <div
-              style={{
-                padding: "24px 14px",
-                color: "var(--text-muted)",
-                fontSize: "var(--font-xs)",
-                textAlign: "center",
-              }}
-            >
+            <div className="panel-empty-copy">
               No file changes recorded yet. When the AI edits code, affected files will be tracked here.
             </div>
           ) : (
@@ -190,18 +175,18 @@ export default function ConsoleChangesPanel({
             </div>
 
             <div className="memory-item">
-              <span className="memory-key">Framework:</span>
-              <span className="memory-value">In-memory workflow store</span>
+              <span className="memory-key">Orchestrator:</span>
+              <span className="memory-value">LangGraph StateGraph</span>
             </div>
 
             <div className="memory-item">
-              <span className="memory-key">Session Service:</span>
-              <span className="memory-value">InMemorySessionService</span>
+              <span className="memory-key">State Store:</span>
+              <span className="memory-value">Supabase + Memory Runtime</span>
             </div>
 
             <div className="memory-item">
-              <span className="memory-key">Memory Service:</span>
-              <span className="memory-value">InMemoryMemoryService</span>
+              <span className="memory-key">Event Replay:</span>
+              <span className="memory-value">SSE Sequence Buffer</span>
             </div>
 
             <div className="memory-item">
@@ -224,25 +209,16 @@ export default function ConsoleChangesPanel({
             <div className="memory-header">
               <div className="memory-title">
                 <Brain size={14} />
-                <span>Retained Agent Transitions & Memory</span>
+                <span>Retained Agent Transitions &amp; Memory</span>
               </div>
             </div>
 
             {sessionMemory?.events && sessionMemory.events.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+              <div className="memory-event-list">
                 {sessionMemory.events.map((evt, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      padding: "6px 8px",
-                      borderRadius: "6px",
-                      background: "rgba(255, 255, 255, 0.03)",
-                      border: "1px solid var(--border-subtle)",
-                      fontSize: "11px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 2 }}>
-                      <strong style={{ color: "var(--purple-color)" }}>{evt.author}</strong>
+                  <div key={i} className="memory-event-row">
+                    <div className="memory-event-meta">
+                      <strong style={{ color: "var(--accent-primary)" }}>{evt.author}</strong>
                       <span style={{ color: "var(--text-muted)", fontSize: "10px" }}>{evt.timestamp}</span>
                     </div>
                     <div style={{ color: "var(--text-secondary)" }}>{evt.summary}</div>
@@ -250,7 +226,7 @@ export default function ConsoleChangesPanel({
                 ))}
               </div>
             ) : (
-              <div style={{ fontSize: "12px", color: "var(--text-muted)", padding: "8px 0" }}>
+              <div className="panel-empty-copy" style={{ textAlign: "left", padding: "6px 0" }}>
                 No past session memory stored yet. Trigger an agent workflow to record session memory.
               </div>
             )}

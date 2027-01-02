@@ -1,24 +1,16 @@
-import {
-  ArrowLeft,
-  ExternalLink,
-  Globe,
-} from "lucide-react";
+import { ArrowLeft, ExternalLink, Globe, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
-const PREVIEW_STORAGE_KEY =
-  "agenticdev_active_preview";
+const PREVIEW_STORAGE_KEY = "agenticdev_active_preview";
 
 export default function PreviewPage() {
-  const [previewUrl, setPreviewUrl] =
-    useState(null);
+  const [previewUrl, setPreviewUrl] = useState(null);
 
   useEffect(() => {
-    const storedUrl =
-      sessionStorage.getItem(
-        PREVIEW_STORAGE_KEY
-      );
-
-    setPreviewUrl(storedUrl);
+    const savedTheme = localStorage.getItem("ai_studio_theme");
+    const theme = savedTheme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", theme);
+    setPreviewUrl(sessionStorage.getItem(PREVIEW_STORAGE_KEY));
   }, []);
 
   const handleBack = () => {
@@ -26,71 +18,29 @@ export default function PreviewPage() {
   };
 
   const handleOpenRuntime = () => {
-    if (!previewUrl) {
-      return;
-    }
-
-    window.open(
-      previewUrl,
-      "_blank",
-      "noopener,noreferrer"
-    );
+    if (!previewUrl) return;
+    window.open(previewUrl, "_blank", "noopener,noreferrer");
   };
 
   if (!previewUrl) {
     return (
-      <div
-        style={{
-          width: "100vw",
-          height: "100vh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "#0b0d12",
-          color: "#fff",
-          fontFamily:
-            "Inter, system-ui, sans-serif",
-        }}
-      >
-        <div
-          style={{
-            textAlign: "center",
-            maxWidth: 420,
-            padding: 24,
-          }}
-        >
-          <Globe size={40} />
-
-          <h2
-            style={{
-              marginTop: 16,
-            }}
-          >
-            Preview not available
-          </h2>
-
-          <p
-            style={{
-              opacity: 0.6,
-              lineHeight: 1.6,
-            }}
-          >
-            No active generated project
-            was found in this browser
-            session.
+      <div className="preview-standalone-empty">
+        <div className="preview-standalone-card">
+          <div className="preview-empty-icon">
+            <Globe size={22} />
+          </div>
+          <h2>Preview not available</h2>
+          <p>
+            No active generated project was found in this browser session. Launch a
+            preview from the AgenticDev workspace to view it here.
           </p>
-
           <button
+            type="button"
+            className="btn-primary"
             onClick={handleBack}
-            style={{
-              marginTop: 20,
-              padding: "10px 18px",
-              borderRadius: 8,
-              border: "none",
-              cursor: "pointer",
-              fontWeight: 600,
-            }}
+            style={{ marginTop: 8 }}
           >
+            <ArrowLeft size={14} />
             Back to AgenticDev
           </button>
         </div>
@@ -99,142 +49,53 @@ export default function PreviewPage() {
   }
 
   return (
-    <div
-      style={{
-        width: "100vw",
-        height: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        background: "#0b0d12",
-        overflow: "hidden",
-      }}
-    >
-      {/* HEADER */}
-
-      <header
-        style={{
-          height: 52,
-          minHeight: 52,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "0 14px",
-          background: "#11141b",
-          borderBottom:
-            "1px solid rgba(255,255,255,0.08)",
-          color: "#fff",
-          fontFamily:
-            "Inter, system-ui, sans-serif",
-        }}
-      >
-        {/* LEFT */}
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-          }}
-        >
+    <div className="preview-standalone">
+      <header className="topbar">
+        <div className="brand-section">
           <button
+            type="button"
+            className="icon-btn"
             onClick={handleBack}
             title="Back to AgenticDev"
-            style={{
-              width: 32,
-              height: 32,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              border: "none",
-              borderRadius: 7,
-              background:
-                "rgba(255,255,255,0.06)",
-              color: "#fff",
-              cursor: "pointer",
-            }}
+            aria-label="Back to AgenticDev"
           >
             <ArrowLeft size={16} />
           </button>
 
-          <Globe
-            size={16}
-            color="#7c9cff"
-          />
-
-          <strong>
-            AgenticDev
-          </strong>
-
-          <span
-            style={{
-              opacity: 0.4,
-            }}
-          >
-            /
+          <span className="brand-badge">
+            <span className="brand-icon">
+              <Sparkles size={14} />
+            </span>
+            <span>AgenticDev</span>
           </span>
 
-          <span
-            style={{
-              opacity: 0.7,
-            }}
-          >
-            Live Preview
+          <span className="topbar-sep" aria-hidden="true">/</span>
+
+          <span className="project-pill">
+            <Globe size={13} color="var(--accent-primary)" />
+            <strong>Live Preview</strong>
           </span>
         </div>
 
-        {/* RIGHT */}
-
-        <button
-          onClick={handleOpenRuntime}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 7,
-            padding: "7px 11px",
-            borderRadius: 7,
-            border:
-              "1px solid rgba(255,255,255,0.1)",
-            background:
-              "rgba(255,255,255,0.05)",
-            color: "#fff",
-            cursor: "pointer",
-          }}
-        >
-          <ExternalLink size={14} />
-
-          <span>
-            Open Runtime
-          </span>
-        </button>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleOpenRuntime}
+          >
+            <ExternalLink size={13} />
+            <span>Open Runtime</span>
+          </button>
+        </div>
       </header>
 
-      {/* GENERATED APPLICATION */}
-
-      <main
-        style={{
-          flex: 1,
-          minHeight: 0,
-          position: "relative",
-          background: "#fff",
-        }}
-      >
+      <main className="preview-standalone-main">
         <iframe
           title="AgenticDev Generated Application"
           src={previewUrl}
-          style={{
-            width: "100%",
-            height: "100%",
-            border: "none",
-            display: "block",
-          }}
+          className="preview-standalone-iframe"
           allow="fullscreen"
-          sandbox="
-            allow-scripts
-            allow-same-origin
-            allow-forms
-            allow-modals
-            allow-popups
-          "
+          sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"
         />
       </main>
     </div>

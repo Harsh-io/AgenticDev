@@ -101,8 +101,10 @@ function Node({
         {!isFolder && (
           <div className="node-actions" onClick={(e) => e.stopPropagation()}>
             <button
+              type="button"
               className="node-action-btn"
               title="Delete File"
+              aria-label={`Delete ${node.name}`}
               onClick={() => onDeleteFile(node.path)}
             >
               <Trash2 size={12} />
@@ -174,8 +176,10 @@ export default function FileExplorer({
 
         <div className="panel-header-actions">
           <button
+            type="button"
             className="icon-btn"
             title="New File"
+            aria-label="New File"
             onClick={() => {
               setIsCreatingFolder(false);
               setIsCreatingFile(true);
@@ -186,8 +190,10 @@ export default function FileExplorer({
           </button>
 
           <button
+            type="button"
             className="icon-btn"
             title="New Folder"
+            aria-label="New Folder"
             onClick={() => {
               setIsCreatingFile(false);
               setIsCreatingFolder(true);
@@ -230,15 +236,8 @@ export default function FileExplorer({
         )}
 
         {files.length === 0 ? (
-          <div
-            style={{
-              padding: "20px 14px",
-              color: "var(--text-muted)",
-              fontSize: "var(--font-xs)",
-              textAlign: "center",
-            }}
-          >
-            No files in project. Click "+" above or ask the AI to generate.
+          <div className="panel-empty-copy">
+            No files in project. Click + above or ask the AI to generate.
           </div>
         ) : (
           tree.map((node) => (

@@ -47,56 +47,57 @@ export default function TopBar({
     onDownloadProject();
   };
 
+  const saveBadgeClass =
+    saveStatus === "error"
+      ? "error"
+      : saveStatus === "saving"
+        ? "warning"
+        : "success";
+
   return (
     <header className="topbar">
       <div className="brand-section">
-        <div
+        <button
+          type="button"
           className="brand-badge"
           onClick={onOpenLauncher}
-          style={{ cursor: "pointer" }}
-          title="Back to Project Launcher"
+          title="Back to Home"
         >
-          <div className="brand-icon">
-            <Sparkles size={16} />
-          </div>
-
+          <span className="brand-icon">
+            <Sparkles size={14} />
+          </span>
           <span>AgenticDev</span>
           <span className="brand-tag">IDE</span>
-        </div>
+        </button>
 
-        <div
-          className="project-pill"
-          title="Current Workspace Project"
-        >
+        <span className="topbar-sep" aria-hidden="true">/</span>
+
+        <div className="project-pill" title="Current Workspace Project">
           <FolderGit2 size={13} />
 
-          <span>Project:</span>
-
           {editingName ? (
-            <form onSubmit={commitRename} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+            <form onSubmit={commitRename} className="topbar-rename-form">
               <input
                 type="text"
+                className="topbar-rename-input"
+                aria-label="Project name"
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setEditingName(false);
                 }}
                 autoFocus
-                style={{
-                  width: "140px",
-                  padding: "2px 6px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  borderRadius: "4px",
-                  border: "1px solid var(--border-color)",
-                  background: "var(--bg-surface)",
-                  color: "var(--text-primary)",
-                }}
               />
-              <button type="submit" className="icon-btn" title="Save name">
+              <button type="submit" className="icon-btn" title="Save name" aria-label="Save name">
                 <Check size={13} />
               </button>
-              <button type="button" className="icon-btn" title="Cancel" onClick={() => setEditingName(false)}>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Cancel"
+                aria-label="Cancel rename"
+                onClick={() => setEditingName(false)}
+              >
                 <X size={13} />
               </button>
             </form>
@@ -108,6 +109,7 @@ export default function TopBar({
                   type="button"
                   className="icon-btn"
                   title="Rename Project"
+                  aria-label="Rename Project"
                   onClick={startRename}
                 >
                   <Pencil size={12} />
@@ -117,29 +119,9 @@ export default function TopBar({
           )}
 
           {saveStatus && saveStatus !== "idle" && (
-            <span
-              title={saveError || undefined}
-              style={{
-                fontSize: "11px",
-                fontWeight: 600,
-                padding: "2px 7px",
-                borderRadius: "9999px",
-                background:
-                  saveStatus === "error"
-                    ? "var(--error-bg)"
-                    : saveStatus === "saving"
-                      ? "var(--warning-bg)"
-                      : "var(--success-bg)",
-                color:
-                  saveStatus === "error"
-                    ? "var(--error-color)"
-                    : saveStatus === "saving"
-                      ? "var(--warning-color)"
-                      : "var(--success-color)",
-              }}
-            >
+            <span className={`status-badge ${saveBadgeClass}`} title={saveError || undefined}>
               {saveStatus === "saving"
-                ? "Saving…"
+                ? "Saving..."
                 : saveStatus === "error"
                   ? "Save failed"
                   : "Saved"}
@@ -149,10 +131,11 @@ export default function TopBar({
           <button
             type="button"
             className="icon-btn"
-            title="Download Project"
+            title="Download Project ZIP"
+            aria-label="Download Project ZIP"
             onClick={handleDownload}
           >
-            <Download size={15} />
+            <Download size={14} />
           </button>
         </div>
       </div>
@@ -162,10 +145,10 @@ export default function TopBar({
           type="button"
           className="btn-secondary"
           onClick={onOpenLauncher}
-          title="Create New Project or Switch Sample"
+          title="Open Home / Switch Project"
         >
           <FolderPlus size={13} />
-          <span>New Project</span>
+          <span>New</span>
         </button>
 
         <button
@@ -174,40 +157,22 @@ export default function TopBar({
           onClick={onRunProject}
           title="Run project and update preview"
         >
-          <Play
-            size={13}
-            fill="currentColor"
-          />
-          <span>Run App</span>
+          <Play size={12} fill="currentColor" />
+          <span>Run</span>
         </button>
 
         <button
           type="button"
           className="theme-toggle-btn"
           onClick={onToggleTheme}
-          title={`Switch to ${
-            dark ? "Light" : "Dark"
-          } Theme`}
+          title={`Switch to ${dark ? "Light" : "Dark"} Theme`}
+          aria-label={`Switch to ${dark ? "Light" : "Dark"} Theme`}
         >
-          {dark ? (
-            <Sun size={14} />
-          ) : (
-            <Moon size={14} />
-          )}
-
-          <span>
-            {dark
-              ? "Light Mode"
-              : "Dark Mode"}
-          </span>
+          {dark ? <Sun size={14} /> : <Moon size={14} />}
         </button>
 
         {userEmail && (
-          <span
-            className="project-pill"
-            title={userEmail}
-            style={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-          >
+          <span className="topbar-user-email" title={userEmail}>
             {userEmail}
           </span>
         )}
@@ -218,9 +183,10 @@ export default function TopBar({
             className="btn-secondary"
             onClick={onSignOut}
             title="Sign out"
+            aria-label="Sign out"
           >
             <LogOut size={13} />
-            <span>Sign Out</span>
+            <span>Sign out</span>
           </button>
         )}
       </div>
